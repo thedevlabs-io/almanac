@@ -1,5 +1,6 @@
 import { daysIn, type DayKey } from "./day";
 import type { Correction } from "./extras";
+import { currencyDigits, RATE_DIGITS } from "./format";
 import { add, own, ranked, sumOf, type Tally } from "./maps";
 import { mergeProjects, REPO_ROOT, treesOf, type FolderNode, type ProjectRecord } from "./project";
 import { dayIn, type Days } from "./record";
@@ -102,7 +103,7 @@ export interface ReportRow {
   corrected: number;
   /** The two together, rounded up, never below zero. */
   billable: number;
-  /** The rate times `billable`, to the cent. Undefined when the client has no rate. */
+  /** The rate times `billable`, in cents or whatever the currency's smallest unit is. Undefined when the client has no rate. */
   cents?: number;
 }
 
@@ -140,6 +141,7 @@ export function buildReport(
   billing: Billing,
   filter: readonly string[] = []
 ): Report {
+  const digits = currencyDigits(billing.currency);
   const rows: ReportRow[] = [];
   const byDate = new Map<DayKey, Correction[]>();
   for (const correction of corrections) {
@@ -190,12 +192,12 @@ export function buildReport(
         tracked: entry.tracked,
         corrected: entry.corrected,
         billable,
-        ...(rate === undefined ? {} : { cents: toCents(billable, rate) }),
+        ...(rate === undefined ? {} : { cents: toCents(billable, rate, digits) }),
       });
     }
   }
 
-  const clients = clientRows(rows, billing.rates);
+  const clients = clientRows(rows, billing.rates, digits);
   const rated = clients.filter((client) => client.cents !== undefined);
   return {
     range,
@@ -217,9 +219,14 @@ export function buildReport(
   };
 }
 
-/** Half a cent rounds up. 14.5 can come out a little less than that in binary, so the error is cut off first. */
-function toCents(billable: number, rate: number): number {
-  return Math.round(Number(((billable * rate) / 36).toPrecision(12)));
+/**
+ * Whole cents, or whatever the currency's smallest unit is. Half of one rounds up.
+ * In whole numbers, because 0.145 is a little less than that in binary.
+ */
+function toCents(billable: number, rate: number, digits: number): number {
+  const over = 3600n * 10n ** BigInt(RATE_DIGITS);
+  const exact = BigInt(Math.round(billable)) * BigInt(Math.round(rate * 10 ** RATE_DIGITS)) * 10n ** BigInt(digits);
+  return Number((2n * exact + over) / (2n * over));
 }
 
 /**
@@ -230,24 +237,28 @@ function toCents(billable: number, rate: number): number {
  * never more than a cent away from its own amount, never below zero, and nothing
  * for a row without billable time.
  */
-export function spreadCents({ rows, clients }: Report): (number | undefined)[] {
+export function spreadCents({ rows, clients, currency }: Report): (number | undefined)[] {
+  const digits = currencyDigits(currency);
   const rates = new Map(clients.map(({ client, rate }) => [client, rate]));
   const billed = new Map<string, number>();
   return rows.map(({ client, billable }) => {
     const rate = rates.get(client);
     const before = billed.get(client) ?? 0;
     billed.set(client, before + billable);
-    return rate === undefined ? undefined : toCents(before + billable, rate) - toCents(before, rate);
+    return rate === undefined ? undefined : toCents(before + billable, rate, digits) - toCents(before, rate, digits);
   });
 }
+
+/** Far above any rate, and far below where whole numbers stop being exact. */
+const MAX_RATE = 1e9;
 
 /** A rate of zero is a rate: work done for free is still on the invoice. */
 function rateOf(client: string, rates: Record<string, number>): number | undefined {
   const rate = own(rates, client);
-  return typeof rate === "number" && Number.isFinite(rate) && rate >= 0 ? rate : undefined;
+  return typeof rate === "number" && rate >= 0 && rate <= MAX_RATE ? rate : undefined;
 }
 
-function clientRows(rows: ReportRow[], rates: Record<string, number>): ClientRow[] {
+function clientRows(rows: ReportRow[], rates: Record<string, number>, digits: number): ClientRow[] {
   const clients = new Map<string, ClientRow>();
   for (const row of rows) {
     const total = clients.get(row.client) ?? {
@@ -264,7 +275,7 @@ function clientRows(rows: ReportRow[], rates: Record<string, number>): ClientRow
     .map((total) => {
       const rate = rateOf(total.client, rates);
       // From the whole time, rounded once, so that it is the hours times the rate to whoever checks it.
-      return rate === undefined ? total : { ...total, rate, cents: toCents(total.billable, rate) };
+      return rate === undefined ? total : { ...total, rate, cents: toCents(total.billable, rate, digits) };
     })
     .sort((a, b) => b.billable - a.billable || a.client.localeCompare(b.client));
 }

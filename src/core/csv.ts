@@ -1,4 +1,4 @@
-import { hoursDecimal } from "./format";
+import { currencyDigits, hoursDecimal, rateDigits } from "./format";
 import { spreadCents, type Report } from "./report";
 
 /**
@@ -25,6 +25,7 @@ export function reportCsv(report: Report): string {
   const lines = ["date,client,repositories,tracked_hours,billable_hours,by_hand_hours,rate,amount,currency"];
   const rates = new Map(report.clients.map(({ client, rate }) => [client, rate]));
   const cents = spreadCents(report);
+  const digits = currencyDigits(report.currency);
   for (const [index, row] of report.rows.entries()) {
     const amount = cents[index];
     const rate = rates.get(row.client);
@@ -37,8 +38,8 @@ export function reportCsv(report: Report): string {
         hoursDecimal(row.billable),
         // A number we made ourselves, so its minus sign is safe to leave bare.
         (row.corrected / 3600).toFixed(2),
-        rate === undefined ? "" : rate.toFixed(2),
-        amount === undefined ? "" : (amount / 100).toFixed(2),
+        rate === undefined ? "" : rate.toFixed(rateDigits(rate, report.currency)),
+        amount === undefined ? "" : (amount / 10 ** digits).toFixed(digits),
         rate === undefined ? "" : csvText(report.currency),
       ].join(",")
     );

@@ -127,15 +127,38 @@ test("two files with ids are told apart even when one day holds the other", () =
   assert.equal(secondsIn(merge(a, fileOf(b))), hours(1.5));
 });
 
-test("a history copied to a second computer counts once, whatever ids the two have now", () => {
+test("a history copied to a second computer counts once, and what each did after that is added", () => {
   const shared = Object.fromEntries(["2026-08-01", "2026-08-02", "2026-08-03"].map((date) => [date, work(date, 9, 60)]));
-  const first = state("computer-one", { ...shared, "2026-08-04": work("2026-08-04", 9, 60) });
-  const second = state("computer-two", { ...shared, "2026-08-05": work("2026-08-05", 9, 60) });
+  const first = state("computer-one", { ...shared, "2026-08-04": work("2026-08-04", 9, 60), "2026-08-06": work("2026-08-06", 9, 180) });
+  const second = state("computer-two", { ...shared, "2026-08-05": work("2026-08-05", 9, 60), "2026-08-06": work("2026-08-06", 9, 240) });
   const both = merge(first, fileOf(second));
-  assert.equal(secondsIn(both), hours(5));
+  assert.equal(secondsIn(both), hours(12), "3 in common, 4 and 5 on their own");
+  assert.equal(previewImport(first, fileOf(second), options).sharedUntil, "2026-08-03");
   assert.deepEqual(merge(both, fileOf(second)), both);
-  const third = merge(state("computer-three", {}), fileOf(first), fileOf(second), oldFileOf(shared), fileOf(first));
-  assert.equal(secondsIn(third), hours(5));
+  const grown = state("computer-two", { ...second.days, "2026-08-07": work("2026-08-07", 9, 60) });
+  assert.equal(secondsIn(merge(both, fileOf(grown))), hours(13));
+  // The shared days have aged out, and the two are still known to be one until then.
+  const late = { ...options, oldest: "2026-08-03" };
+  assert.equal(secondsIn(applyImport(both, fileOf(second), "merge", late)), hours(10));
+  const third = merge(state("computer-three", {}), fileOf(first), fileOf(second), fileOf(both), fileOf(first));
+  assert.equal(secondsIn(third), hours(12));
+});
+
+test("the day a computer was copied on is one reading, since it cannot be divided", () => {
+  const shared = Object.fromEntries(["2026-08-01", "2026-08-02", "2026-08-03"].map((date) => [date, work(date, 9, 60)]));
+  const on = (hour: number, minutes: number) => ({ "2026-08-04": addDays({ d: work("2026-08-04", 9, 60) }, { d: work("2026-08-04", hour, minutes) }).d! });
+  const first = state("computer-one", { ...shared, ...on(14, 30) });
+  const second = state("computer-two", { ...shared, ...on(16, 30), "2026-08-05": work("2026-08-05", 9, 60) });
+  assert.equal(secondsIn(merge(first, fileOf(second))), hours(6), "the morning once, and both afternoons");
+});
+
+test("a correction that was replaced elsewhere is replaced here, and the preview counts both", () => {
+  const correction = (id: string, seconds: number): Correction => ({ id, date: "2026-08-20", seconds, repo: "acme", note: "" });
+  const before = merge(mine, fileOf(state("computer-two", other.days, { corrections: [correction("correction-1", 600)] })));
+  const file = fileOf(state("computer-two", other.days, { corrections: [correction("correction-2", 1200)], deleted: ["correction-1"] }));
+  const { merge: said, replace } = previewImport(before, file, options);
+  assert.deepEqual([said.newCorrections, said.goneCorrections, replace.goneCorrections], [1, 1, 1]);
+  assert.deepEqual(merge(before, file).extras.corrections, [correction("correction-2", 1200)]);
 });
 
 test("a source without a name takes its real one when another computer knows it", () => {

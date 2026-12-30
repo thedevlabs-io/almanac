@@ -32,8 +32,9 @@ export class Signals {
   private armed = false;
   private readonly startedAt = Date.now();
   private wasActive = vscode.window.state.active;
-  /** Whether the window answered since the last tick. */
+  /** Whether the window answered since the last tick, and whether it had not at the last tick. */
   private answered = true;
+  private gone = false;
   private lastEdit = 0;
   private topLine: { uri: string; line: number } | undefined;
   private disposed = false;
@@ -62,7 +63,12 @@ export class Signals {
    */
   sample(): void {
     const { focused, active } = vscode.window.state;
-    this.noteWindow({ focused: focused && this.answered, active });
+    this.gone = !this.answered;
+    this.noteWindow({ focused: focused && !this.gone, active });
+    if (this.gone) {
+      // Nothing from before now is a sign of anybody, for its repository neither.
+      this.state = { ...this.state, unfocusedAt: Date.now() };
+    }
     this.answered = false;
     void vscode.commands.executeCommand("setContext", "almanac.asked", true).then(
       () => (this.answered = true),
@@ -110,7 +116,8 @@ export class Signals {
   private note(kind: SignalKind, human: boolean): void {
     const { enabled, countTerminal, countDebug } = this.settings.current;
     const left = (kind === "terminal" && !countTerminal) || (kind === "debug" && !countDebug);
-    if (!this.disposed && enabled && !left) {
+    // What a window sends when it is back can be hours old, and bears no date.
+    if (!this.disposed && !this.gone && enabled && !left) {
       this.state = withSignal(this.state, kind, human ? "human" : "machine", Date.now());
     }
   }

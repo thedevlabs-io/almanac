@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { reportCsv, csvText } from "../src/core/csv";
 import type { Correction } from "../src/core/extras";
+import { money, rateText } from "../src/core/format";
 import { resolveRange, type DateRange } from "../src/core/range";
 import type { Days, Tick } from "../src/core/record";
 import { buildReport, clientOf, filterOptions, roundUp, selects, type Billing } from "../src/core/report";
@@ -227,6 +228,33 @@ test("a field cannot start a new row or column", () => {
   for (const name of ["a,b", "a\nb", "a\rb", "a;b", "a\tb", 'a"b']) {
     assert.match(csvText(name), /^".*"$/s);
   }
+});
+
+test("an amount has the decimals of its currency, and a finer rate is shown whole", () => {
+  const dates = ["2026-08-01", "2026-08-02"];
+  const days = Object.fromEntries(dates.map((date) => [date, day(date, work("acme", 5400))]));
+  const built = (currency: string, rate: number) => buildReport(days, [], days_("2026-08-01", "2026-08-02"), billing({ currency, rates: { acme: rate } }));
+  const yen = built("JPY", 5001);
+  assert.deepEqual([yen.rows[0]?.cents, yen.cents, yen.centsApart], [7502, 15003, true]);
+  assert.equal(money(yen.cents ?? 0, "JPY"), "\u00a515,003");
+  assert.match(reportCsv(yen), /,5001,7502,JPY\n.*,5001,7501,JPY\n$/);
+  const dinar = built("KWD", 12.345);
+  assert.equal(dinar.cents, 37035);
+  assert.match(reportCsv(dinar), /,12\.345,18\.518,KWD/);
+  const fine = built("USD", 75.555);
+  assert.equal(fine.cents, 22667);
+  assert.match(reportCsv(fine), /,75\.555,113\.33,USD/);
+  assert.equal(rateText(75.555, "USD"), "$75.555");
+  assert.equal(rateText(90, "USD"), "$90.00");
+  assert.equal(rateText(75.5, "not a code"), "75.50 not a code");
+});
+
+test("no rate is too odd for a report", () => {
+  const days = { "2026-08-01": day("2026-08-01", work("acme", 86400)) };
+  for (const rate of [1e300, Number.MAX_VALUE, Infinity, NaN, -1]) {
+    assert.equal(buildReport(days, [], days_("2026-08-01"), billing({ rates: { acme: rate } })).cents, undefined, String(rate));
+  }
+  assert.equal(buildReport(days, [], days_("2026-08-01"), billing({ rates: { acme: 999999.99 } })).cents, 2399999976);
 });
 
 test("half a cent is billed as a whole one", () => {

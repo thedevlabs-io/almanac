@@ -26,15 +26,29 @@ export async function stampOf(file: string): Promise<string> {
  * a file behind after a crash, and that is how a year of history gets lost.
  */
 export async function writeWhole(file: string, text: string): Promise<void> {
+  await (await prepare(file, text)).finish();
+}
+
+/** A file written beside its place, which `finish` moves there. All that needs room on the disk is done before that. */
+export interface Prepared {
+  finish(): Promise<void>;
+  drop(): Promise<void>;
+}
+
+export async function prepare(file: string, text: string): Promise<Prepared> {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  try {
-    await fs.writeFile(temporary, text, "utf8");
-    await fs.rename(temporary, file);
-  } catch (error) {
-    await fs.rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
-  }
+  const drop = (): Promise<void> => fs.rm(temporary, { force: true }).catch(() => undefined);
+  const orDrop = async (step: Promise<void>): Promise<void> => {
+    try {
+      await step;
+    } catch (error) {
+      await drop();
+      throw error;
+    }
+  };
+  await orDrop(fs.writeFile(temporary, text, "utf8"));
+  return { finish: () => orDrop(fs.rename(temporary, file)), drop };
 }
 
 /** For a file name: `2026-08-20T09-30-00-000Z`. */
@@ -62,13 +76,13 @@ const LOCK_RETRY_MS = 25;
  * included. Returns false when another window kept it: what was to be written
  * goes with the next write instead.
  */
-export async function withLock(lock: string, step: () => Promise<void>, attempts = LOCK_ATTEMPTS): Promise<boolean> {
+export async function withLock(lock: string, step: (held: Held) => Promise<void>, attempts = LOCK_ATTEMPTS): Promise<boolean> {
   await fs.mkdir(path.dirname(lock), { recursive: true });
   const token = randomUUID();
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (await take(lock, token)) {
       try {
-        await step();
+        await step(async () => (await holderOf(lock)) === token);
       } finally {
         await release(lock, token);
       }
@@ -79,6 +93,11 @@ export async function withLock(lock: string, step: () => Promise<void>, attempts
   }
   return false;
 }
+
+/** Whether the lock is still ours. A window that hung for ten seconds may find that another took it over. */
+export type Held = () => Promise<boolean>;
+
+const holderOf = (lock: string): Promise<string | undefined> => fs.readFile(lock, "utf8").catch(() => undefined);
 
 async function take(lock: string, token: string): Promise<boolean> {
   try {
@@ -97,8 +116,7 @@ async function take(lock: string, token: string): Promise<boolean> {
  * that another took the lock for abandoned, the file there now belongs to it.
  */
 async function release(lock: string, token: string): Promise<void> {
-  const holder = await fs.readFile(lock, "utf8").catch(() => undefined);
-  if (holder === token) {
+  if ((await holderOf(lock)) === token) {
     await fs.rm(lock, { force: true });
   }
 }

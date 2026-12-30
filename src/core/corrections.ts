@@ -71,6 +71,10 @@ export function readCorrection(
     return { problem: "Choose whether to add or remove the time." };
   }
   const repo = cleanText(input.repo, MAX_NAME);
+  if (/[\\/]/.test(repo)) {
+    // It would be a repository of its own, that no filter for the real one finds.
+    return { problem: "Enter the repository alone, without a folder." };
+  }
   if (input.direction === "remove") {
     // Nothing can be taken away that is not there, or a total would go negative
     // and the difference would silently vanish from a report.

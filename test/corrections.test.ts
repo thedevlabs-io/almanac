@@ -36,6 +36,13 @@ test("what cannot be right is refused, in words", () => {
   }
 });
 
+test("a repository is named alone, or no filter would find its time", () => {
+  for (const repo of ["acme/web", "acme\\web", "/"]) {
+    const result = read({ repo });
+    assert.ok("problem" in result && /without a folder/.test(result.problem), repo);
+  }
+});
+
 test("nothing can be removed that is not there", () => {
   const remove = (hours: string, repo: string, corrections: Correction[] = []): boolean =>
     "problem" in read({ direction: "remove", hours, minutes: "0", repo }, corrections);

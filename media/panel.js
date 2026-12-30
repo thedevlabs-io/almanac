@@ -95,23 +95,39 @@
 
   /**
    * A half typed date reads as empty, so it cannot be put back after a redraw.
-   * A page that comes by itself waits until the reader leaves the field.
+   * A page that comes by itself waits until the reader leaves the field. Any page
+   * waits while a button is held down: a new one would take it away, and the
+   * press would do nothing.
    */
   let held;
+  let pressed = false;
   const isTyping = () => root.contains(document.activeElement) && ["date", "number"].includes(document.activeElement.type);
 
-  function arrived(page) {
-    held = isTyping() && !page.reset && Date.now() > askedUntil ? page : undefined;
+  function arrived(news) {
+    // A form that was sent is emptied, also when a later page came while it waited.
+    const page = { ...news, reset: news.reset || held?.reset };
+    held = pressed || (isTyping() && !page.reset && Date.now() > askedUntil) ? page : undefined;
     if (held) return;
     askedUntil = 0;
     show(page);
   }
 
-  root.addEventListener("focusout", () =>
+  // After what is going on: a click comes right after the button is let go.
+  const later = () =>
     window.setTimeout(() => {
-      if (held && !isTyping()) arrived(held);
-    })
-  );
+      if (held) arrived(held);
+    });
+  const press = (down) => () => {
+    pressed = down;
+    if (!down) later();
+  };
+  root.addEventListener("focusout", later);
+  root.addEventListener("pointerdown", press(true));
+  for (const type of ["pointerup", "pointercancel", "blur"]) window.addEventListener(type, press(false));
+  // Let go outside of the page.
+  root.addEventListener("pointermove", ({ buttons }) => {
+    if (pressed && buttons === 0) press(false)();
+  });
 
   /** A calendar opens at today, which is its right end. */
   function toTheEnd() {
@@ -127,9 +143,15 @@
     }
   }
 
+  let deletedUntil = 0;
+
   root.addEventListener("click", (event) => {
     const button = event.target.closest("[data-send]");
-    if (button && !button.disabled) send(button.dataset.send, button.dataset.value);
+    if (!button || button.disabled) return;
+    // The next one moves under the pointer when one is deleted.
+    if (button.dataset.send === "deleteCorrection" && Date.now() < deletedUntil) return;
+    if (button.dataset.send === "deleteCorrection") deletedUntil = Date.now() + 1000;
+    send(button.dataset.send, button.dataset.value);
   });
 
   root.addEventListener("change", (event) => {
@@ -207,7 +229,6 @@
 
   window.addEventListener("message", ({ data }) => {
     if (data?.type === "view") {
-      if (data.reset) answeredBy = 0;
       arrived(data);
     } else if (data?.type === "problem") {
       answeredBy = 0;

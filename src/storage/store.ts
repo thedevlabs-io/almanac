@@ -33,7 +33,7 @@ import {
   type ImportPreview,
   type State,
 } from "../core/transfer";
-import { isCode, setAside, stampOf, timeStamp, withLock, writeWhole } from "./files";
+import { isCode, prepare, setAside, stampOf, timeStamp, withLock, writeWhole, type Held, type Prepared } from "./files";
 
 /** Tracked days, in the format 1.x reads and writes too. */
 const ACTIVITY = "activity.json";
@@ -74,6 +74,8 @@ const COPIES = new RegExp(
     "activity\\.before-2\\.0\\.json(\\..+\\.tmp)?|" +
     `${IMPORT_COPY}.+\\.json(\\..+\\.tmp)?|` +
     "(activity|almanac-2|almanac-2\\.pending)\\.json\\..+\\.(corrupt|tmp)|" +
+    // Left by a crash of 1.3 or older.
+    "activity\\.json\\.tmp|" +
     "activity\\.json\\.lock\\..+\\.stale" +
     ")$"
 );
@@ -204,13 +206,13 @@ export class Store {
       this.delta = {};
       const writing = Object.keys(this.inFlight).length > 0;
       try {
-        const done = await this.locked(async () => {
+        const done = await this.locked(async (held) => {
           await this.finishPending();
           const disk = await this.readActivity();
           const extras = await this.readExtras();
           const days = dropBefore(addDays(disk.value.days, this.inFlight), this.oldest);
           const pruned = Object.keys(days).length < Object.keys(disk.value.days).length;
-          await this.commit(disk, writing || pruned ? days : undefined, extras, undefined);
+          await this.commit(disk, writing || pruned ? days : undefined, extras, undefined, held);
         });
         if (!done) {
           console.error("[Almanac] another window is writing. This one tries again shortly.");
@@ -235,7 +237,7 @@ export class Store {
   addCorrection(correction: Correction): Promise<void> {
     return this.change(({ days, extras }) => ({
       days,
-      extras: { ...extras, corrections: [...extras.corrections, correction] },
+      extras: { ...extras, corrections: [...extras.corrections.filter(({ id }) => id !== correction.id), correction] },
     }));
   }
 
@@ -253,6 +255,10 @@ export class Store {
   /** Everything stored, as one file. */
   async export(): Promise<string> {
     await this.flush();
+    if (this.extras.stamp === "") {
+      // The id in the export has to be the one this computer goes on with.
+      await this.change((state) => state);
+    }
     return exportOf({ days: this.ownDays, extras: this.extras.value });
   }
 
@@ -279,10 +285,17 @@ export class Store {
    * those afterwards, and they did happen.
    */
   async clear(): Promise<void> {
-    await this.change(() => {
-      this.delta = {};
-      return { days: {}, extras: emptyExtras(randomUUID()) };
-    });
+    let dropped: Days = {};
+    try {
+      await this.change(() => {
+        dropped = this.delta;
+        this.delta = {};
+        return { days: {}, extras: emptyExtras(randomUUID()) };
+      });
+    } catch (error) {
+      this.delta = addDays(dropped, this.delta);
+      throw error;
+    }
     // With the lock held no other window is in the middle of a write, so every `.tmp` is left over from a crash.
     await this.enqueue(() =>
       this.locked(async () => {
@@ -298,7 +311,7 @@ export class Store {
   /** Changes what is stored, because somebody asked for it. Throws when it did not work. */
   private change(step: (state: State) => State, backup?: string): Promise<void> {
     return this.enqueue(async () => {
-      const done = await this.locked(async () => {
+      const done = await this.locked(async (held) => {
         await this.finishPending();
         const disk = await this.readActivity();
         const extras = await this.readExtras();
@@ -307,7 +320,7 @@ export class Store {
           await writeWhole(backup, exportOf(before));
         }
         const after = step(before);
-        await this.commit(disk, sameDays(after.days, before.days) ? undefined : after.days, extras, after.extras);
+        await this.commit(disk, sameDays(after.days, before.days) ? undefined : after.days, extras, after.extras, held);
       }, PATIENT_ATTEMPTS);
       orBusy(done);
     });
@@ -319,7 +332,7 @@ export class Store {
     return next;
   }
 
-  private locked(step: () => Promise<void>, attempts?: number): Promise<boolean> {
+  private locked(step: (held: Held) => Promise<void>, attempts?: number): Promise<boolean> {
     return withLock(`${this.at(ACTIVITY)}.lock`, step, attempts);
   }
 
@@ -390,11 +403,12 @@ export class Store {
       await setAside(this.at(PENDING), error);
       return;
     }
-    const { value } = await this.readActivity();
+    const { value, stamp } = await this.readActivity();
     const before = Object.entries(dropBefore(pending.before, this.oldest));
+    // A file that is gone or damaged was not reached either.
     // With the old days still there, the activity file was not reached. A 1.x
     // window may have added to it since, and that stays.
-    if (before.every(([date, day]) => missingFrom(value.days[date], day) === undefined)) {
+    if (stamp === "" || before.every(([date, day]) => missingFrom(value.days[date], day) === undefined)) {
       const since = Object.entries(value.days).flatMap(([date, day]) => {
         const gap = missingFrom(pending.before[date], day);
         return gap ? [[date, gap] as const] : [];
@@ -418,7 +432,8 @@ export class Store {
     disk: Loaded<Database>,
     days: Days | undefined,
     extras: Loaded<Extras>,
-    changed: Extras | undefined
+    changed: Extras | undefined,
+    held: Held
   ): Promise<void> {
     let nextExtras = extras;
     let nextActivity = disk;
@@ -429,32 +444,51 @@ export class Store {
       if (extras.stamp === "" && disk.stamp !== "") {
         await this.copyBeforeUpgrade();
       }
-      if (days && changed) {
-        const pending: Pending = { before: disk.value.days, days, extras: kept };
-        await writeWhole(this.at(PENDING), JSON.stringify(pending));
-      }
+      const value: Database = { ...disk.value, days: dropBefore(days ?? {}, this.oldest) };
+      const text = JSON.stringify(value);
+      const both = days !== undefined && changed !== undefined;
+      const pending: Pending | undefined = both ? { before: disk.value.days, days, extras: kept } : undefined;
+      // Everything is on the disk before anything is moved, so a full disk stops this while nothing has changed.
+      const ready: Prepared[] = [];
+      const write = async (name: string, content: string): Promise<Prepared> => {
+        const file = await prepare(this.at(name), content);
+        ready.push(file);
+        return file;
+      };
+      let extrasMoved = false;
       try {
-        if (extras.stamp === "" || changed || outdated) {
-          await writeWhole(this.at(EXTRAS), extrasText);
+        const note = pending && (await write(PENDING, JSON.stringify(pending)));
+        const extrasFile =
+          extras.stamp === "" || changed || outdated ? await write(EXTRAS, extrasText) : undefined;
+        const activityFile = days && (await write(ACTIVITY, text));
+        if (!(await held())) {
+          throw new Error("Another VS Code window took over the files. Try again.");
+        }
+        await note?.finish();
+        if (extrasFile) {
+          await extrasFile.finish();
+          extrasMoved = true;
           nextExtras = { value: kept, text: extrasText, stamp: await this.stampAfterWrite(EXTRAS) };
         }
-        if (days) {
-          const value: Database = { ...disk.value, days: dropBefore(days, this.oldest) };
-          const text = JSON.stringify(value);
-          await writeWhole(this.at(ACTIVITY), text);
+        if (activityFile) {
+          await activityFile.finish();
           // From here on the delta is in the file. Nothing after may put it back.
           this.inFlight = {};
           nextActivity = { value, text, stamp: await this.stampAfterWrite(ACTIVITY) };
         }
       } catch (error) {
+        await Promise.all(ready.map((file) => file.drop()));
         // The two files belong together, so a change that got half way is undone.
-        if (changed) {
+        // Should even that fail, the note stays, and the next step finishes the change.
+        if (extrasMoved && changed) {
           await (extras.text ? writeWhole(this.at(EXTRAS), extras.text) : fs.rm(this.at(EXTRAS), { force: true }));
+        }
+        if (both) {
           await fs.rm(this.at(PENDING), { force: true });
         }
         throw error;
       }
-      if (days && changed) {
+      if (both) {
         // If this fails, the next step finds the change done and only removes the note.
         await fs.rm(this.at(PENDING), { force: true }).catch(() => undefined);
       }

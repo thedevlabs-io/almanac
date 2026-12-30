@@ -41,12 +41,39 @@ export function hourSpan(hour: number): string {
   return `${hourText(hour)} to ${hourText(hour + 1)}`;
 }
 
-/** Cents as money. A currency code that no one knows is printed as it was typed. */
-export function money(cents: number, currency: string): string {
+/** How many decimals an amount has: two for most currencies, none for yen, three for dinars. */
+export function currencyDigits(currency: string): number {
   try {
-    return new Intl.NumberFormat("en", { style: "currency", currency, currencyDisplay: "narrowSymbol" }).format(cents / 100);
+    return new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
   } catch {
-    return `${(cents / 100).toFixed(2)} ${currency}`.trim();
+    return 2;
+  }
+}
+
+/** Cents, or whatever the smallest unit is, as money. A currency code that no one knows is printed as it was typed. */
+export function money(cents: number, currency: string): string {
+  const digits = currencyDigits(currency);
+  return moneyText(cents / 10 ** digits, currency, digits);
+}
+
+/** An hourly rate can be finer than the smallest coin, and then it is shown whole, since the amounts follow from it. */
+export function rateText(rate: number, currency: string): string {
+  return moneyText(rate, currency, rateDigits(rate, currency));
+}
+
+export const RATE_DIGITS = 6;
+
+export function rateDigits(rate: number, currency: string): number {
+  const decimals = rate.toFixed(RATE_DIGITS).replace(/0+$/, "").split(".")[1]?.length ?? 0;
+  return Math.max(currencyDigits(currency), decimals);
+}
+
+function moneyText(value: number, currency: string, digits: number): string {
+  const decimals = { minimumFractionDigits: digits, maximumFractionDigits: digits };
+  try {
+    return new Intl.NumberFormat("en", { style: "currency", currency, currencyDisplay: "narrowSymbol", ...decimals }).format(value);
+  } catch {
+    return `${value.toFixed(digits)} ${currency}`.trim();
   }
 }
 

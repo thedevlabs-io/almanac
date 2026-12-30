@@ -10,6 +10,7 @@ import {
   trackedDays,
   type Correction,
   type Extras,
+  type Fork,
 } from "./extras";
 import { own, put, sumOf } from "./maps";
 import { emptyDatabase, isFields, readDays, SCHEMA_VERSION } from "./read";
@@ -159,9 +160,11 @@ export interface ImportPreview {
   ownData: boolean;
   /** Whether the file says where it is from. If not, `ownData` was worked out from its days. */
   named: boolean;
+  /** Until when the file and this computer have one history, if one of them began as a copy of the other. */
+  sharedUntil: DayKey | undefined;
   before: number;
-  merge: { seconds: number; newDays: number; changedDays: number; corrections: number };
-  replace: { seconds: number; lostDays: number };
+  merge: { seconds: number; newDays: number; changedDays: number; newCorrections: number; goneCorrections: number };
+  replace: { seconds: number; lostDays: number; goneCorrections: number };
 }
 
 export function previewImport(state: State, file: ExportFile, options: ImportOptions): ImportPreview {
@@ -170,6 +173,8 @@ export function previewImport(state: State, file: ExportFile, options: ImportOpt
   const mergedDays = trackedDays(merged.days, merged.extras);
   const replaced = applyImport(state, file, "replace", options);
   const replacedDays = trackedDays(replaced.days, replaced.extras);
+  const kept = dropBefore(file.days, options.oldest);
+  const shared = sharedHistory(state, file.id, kept);
   const all = allDays(file);
   const dates = Object.keys(all).filter((date) => measured(all[date])).sort();
   const worked = (days: Days): string[] => Object.keys(days).filter((date) => measured(days[date]));
@@ -181,21 +186,30 @@ export function previewImport(state: State, file: ExportFile, options: ImportOpt
     fileCorrections: file.corrections.length,
     ignored: file.ignored,
     tooOld: dates.filter((date) => date < options.oldest).length,
-    ownData: whereFrom(state, file.id, dropBefore(file.days, options.oldest)) === state.extras.id,
+    ownData: whereFrom(state, file.id, kept) === state.extras.id,
     named: file.id !== undefined,
+    sharedUntil: shared?.with === state.extras.id ? shared.until : undefined,
     before: secondsOf(here),
     merge: {
       seconds: secondsOf(mergedDays),
       newDays: worked(mergedDays).filter((date) => !measured(own(here, date))).length,
       // Any figure, not only the total: an hour or a repository can change alone.
       changedDays: worked(here).filter((date) => missingFrom(dayIn(here, date), dayIn(mergedDays, date))).length,
-      corrections: merged.extras.corrections.length - state.extras.corrections.length,
+      newCorrections: without(merged.extras.corrections, state.extras.corrections),
+      goneCorrections: without(state.extras.corrections, merged.extras.corrections),
     },
     replace: {
       seconds: secondsOf(replacedDays),
       lostDays: worked(here).filter((date) => !measured(own(replacedDays, date))).length,
+      goneCorrections: without(state.extras.corrections, replaced.extras.corrections),
     },
   };
+}
+
+/** How many of the first are not in the second. */
+function without(some: Correction[], others: Correction[]): number {
+  const ids = new Set(others.map(({ id }) => id));
+  return some.filter(({ id }) => !ids.has(id)).length;
 }
 
 /** Whether anything happened on a day in the editor. Commits come from Git, on every computer that has the repository. */
@@ -249,11 +263,32 @@ export function applyImport(state: State, file: ExportFile, mode: ImportMode, op
 }
 
 function take(state: State, id: string | undefined, days: Days, newId: () => string): State {
+  const shared = sharedHistory(state, id, days);
+  if (!shared || id === undefined) {
+    return place(state, id, days, newId);
+  }
+  const { with: other, until } = shared;
+  const early = Object.fromEntries(Object.entries(days).filter(([date]) => date <= until));
+  const next = lay(state, other, other, early);
+  const forks = { ...next.extras.forks, [id]: shared };
+  return place({ ...next, extras: { ...next.extras, forks } }, id, dropBefore(days, shift(until, 1)), newId);
+}
+
+/** Puts days that are one computer's with what is known of that computer. */
+function place(state: State, id: string | undefined, days: Days, newId: () => string): State {
   if (Object.keys(days).length === 0) {
     return state;
   }
-  const { extras } = state;
   const target = whereFrom(state, id, days);
+  // A source first seen in a 1.x export goes by a made-up id. Once a 2.0 export
+  // of the same data arrives, it takes the real one.
+  const name = isNamed(target) ? target : isNamed(id) ? id : (target ?? id ?? UNNAMED + newId());
+  return lay(state, target, name, days);
+}
+
+/** Lays days over the ones known under `target`, keeping the larger reading of each, and files them under `name`. */
+function lay(state: State, target: string | undefined, name: string, days: Days): State {
+  const { extras } = state;
   if (target === extras.id) {
     const have = addDays(state.days, extras.restored);
     const gaps: Days = {};
@@ -267,10 +302,41 @@ function take(state: State, id: string | undefined, days: Days, newId: () => str
   }
   const known = target === undefined ? {} : (own(extras.sources, target) ?? {});
   const sources = Object.fromEntries(Object.entries(extras.sources).filter(([other]) => other !== target));
-  // A source first seen in a 1.x export goes by a made-up id. Once a 2.0 export
-  // of the same data arrives, it takes the real one.
-  put(sources, isNamed(target) ? target : isNamed(id) ? id : (target ?? id ?? UNNAMED + newId()), largerDays(known, days));
+  put(sources, name, largerDays(known, days));
   return { ...state, extras: { ...extras, sources } };
+}
+
+/**
+ * Whether the computer this file is from began with a copy of a history that is
+ * here, or the other way round, and until when they are one.
+ *
+ * It happens when a computer is set up from another one and both stay in use.
+ * What they have in common counts once, and what each did afterwards is work of
+ * its own. The day of the copy cannot be divided, so there the larger reading is
+ * kept. The date is remembered, because each import makes the two more alike.
+ */
+function sharedHistory(state: State, id: string | undefined, days: Days): Fork | undefined {
+  const { extras } = state;
+  if (!isNamed(id) || id === extras.id) {
+    return undefined;
+  }
+  const remembered = own(extras.forks, id);
+  if (remembered && (remembered.with === extras.id || Object.hasOwn(extras.sources, remembered.with))) {
+    return remembered;
+  }
+  const others: [string, Days][] = [
+    [extras.id, addDays(state.days, extras.restored)],
+    ...Object.entries(extras.sources).filter(([other]) => other !== id && isNamed(other)),
+  ];
+  for (const [other, known] of others) {
+    const equal = equalDays(days, known);
+    if (isSameHistory(equal)) {
+      const last = equal.map(({ date }) => date).sort().at(-1) ?? "";
+      const next = [days, known].map((each) => Object.keys(each).filter((date) => date > last && measured(each[date])).sort()[0]);
+      return { with: other, until: next[0] !== undefined && next[0] === next[1] ? next[0] : last };
+    }
+  }
+  return undefined;
 }
 
 /** A source that came from a 1.x export, which carries no id. The mark lets a real id take its place later. */
@@ -281,9 +347,9 @@ const isNamed = (id: string | undefined): id is string => id !== undefined && !i
 /**
  * Whose days these are: this computer's, a source seen before, or undefined.
  *
- * Between two real ids the ids decide, unless both have one history. Two computers
- * can do much the same work in the same hour, and a guess there would lose time.
- * A 1.x export has no id, so for those the days themselves are looked at.
+ * Between two real ids the ids decide. Two computers can do much the same work in
+ * the same hour, and a guess there would lose time. A 1.x export has no id, so
+ * for those the days themselves are looked at.
  */
 function whereFrom(state: State, id: string | undefined, days: Days): string | undefined {
   const { extras } = state;
@@ -291,31 +357,34 @@ function whereFrom(state: State, id: string | undefined, days: Days): string | u
     return id;
   }
   const mine = addDays(state.days, extras.restored);
-  if (isSameHistory(days, mine) || (!isNamed(id) && isReadingOf(days, mine))) {
+  if (!isNamed(id) && (isReadingOf(days, mine) || isSameHistory(equalDays(days, mine)))) {
     return extras.id;
   }
   return Object.keys(extras.sources).find((source) => {
     const known = own(extras.sources, source) ?? {};
-    const mayGuess = !isNamed(id) || !isNamed(source);
     return (
-      isSameHistory(days, known) ||
-      (mayGuess && isReadingOf(days, known)) ||
-      (mayGuess && isReadingOf(known, days) && inCommon(days, known) >= ENOUGH_SECONDS)
+      (!isNamed(id) || !isNamed(source)) &&
+      (isReadingOf(days, known) ||
+        (isReadingOf(known, days) && inCommon(days, known) >= ENOUGH_SECONDS) ||
+        isSameHistory(equalDays(days, known)))
     );
   });
 }
 
-/**
- * Whether both started from one history: several days are equal to the second in
- * every hour, language and folder. Two people do not manage that, and nor do two
- * computers, unless the files of one were copied to the other or put back from a
- * backup. That is proof, whatever ids the two have since been given.
- */
-function isSameHistory(a: Days, b: Days): boolean {
-  const equal = Object.values(a).filter((day) => {
+/** The days that are the same in every hour, language and folder in both. */
+function equalDays(a: Days, b: Days): DayRecord[] {
+  return Object.values(a).filter((day) => {
     const other = own(b, day.date);
     return measured(day) && other !== undefined && holds(other, day) && holds(day, other);
   });
+}
+
+/**
+ * Whether equal days are proof of one history. Two people do not manage several
+ * of them, and nor do two computers, unless the files of one were copied to the
+ * other or put back from a backup.
+ */
+function isSameHistory(equal: DayRecord[]): boolean {
   return equal.length >= SAME_DAYS && weightOf(equal) >= SAME_SECONDS;
 }
 

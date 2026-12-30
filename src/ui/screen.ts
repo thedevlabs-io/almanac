@@ -13,9 +13,14 @@ export interface App {
   tracker: Tracker;
 }
 
-/** Where the data is, in words. With VS Code in a browser, or a remote window, it is with the workspace and not with the person. */
-export function place(): "computer" | "workspace" {
-  return vscode.env.uiKind === vscode.UIKind.Web || vscode.env.remoteName ? "workspace" : "computer";
+/**
+ * Whether the data is on another machine than the person: with VS Code in a
+ * browser, or a remote window. A setting can keep an extension of a remote
+ * window at home.
+ */
+export function isElsewhere(): boolean {
+  const kind = vscode.extensions.getExtension("thedevlabs-io.almanac")?.extensionKind;
+  return vscode.env.uiKind === vscode.UIKind.Web || (Boolean(vscode.env.remoteName) && kind !== vscode.ExtensionKind.UI);
 }
 
 /** From a webview, so neither half of it is to be trusted. */

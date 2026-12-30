@@ -1,5 +1,5 @@
 import { fullDateText } from "../core/day";
-import { hoursDecimal, money, signedDuration } from "../core/format";
+import { currencyDigits, hoursDecimal, money, rateText, signedDuration } from "../core/format";
 import type { Report } from "../core/report";
 import type { Settings } from "../core/settings";
 import { esc } from "./html";
@@ -17,7 +17,7 @@ export function printPage(report: Report, settings: Settings, fonts: { text: str
   const amounts = report.cents !== undefined;
   // Hours are printed to two places. Where that is not what was billed, a reader with a calculator should know.
   const hoursApart = report.clients.some(
-    ({ billable, rate, cents: amount }) => rate !== undefined && Math.abs(Number(hoursDecimal(billable)) * rate * 100 - (amount ?? 0)) > 0.51
+    ({ billable, rate, cents: amount }) => rate !== undefined && Math.abs(Number(hoursDecimal(billable)) * rate * 10 ** currencyDigits(currency) - (amount ?? 0)) > 0.51
   );
   const cents = (value: number | undefined): string => (value === undefined ? "" : esc(money(value, currency)));
   const heads = ["Tracked", "By hand", "Billable"].map((text) => `<th class="n">${text}, h</th>`).join("");
@@ -62,7 +62,7 @@ ${caveatTexts(report, settings).map((text) => `<p>${esc(text)}</p>`).join("")}
     .map(
       (client) =>
         `<tr><th>${esc(client.client)}</th><td class="n">${client.days}</td>${hours(client)}${
-          amounts ? `<td class="n">${client.rate === undefined ? "none" : cents(client.rate * 100)}</td><td class="n">${cents(client.cents)}</td>` : ""
+          amounts ? `<td class="n">${client.rate === undefined ? "none" : esc(rateText(client.rate, currency))}</td><td class="n">${cents(client.cents)}</td>` : ""
         }</tr>`
     )
     .join("")}</tbody></table>

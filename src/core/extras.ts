@@ -17,9 +17,17 @@ export interface Extras {
   restored: Days;
   /** Days imported from elsewhere, by the id their export carried. */
   sources: Record<string, Days>;
+  /** For a source that shares its beginnings with another set of days here: with which, and until when. */
+  forks: Record<string, Fork>;
   corrections: Correction[];
   /** Ids of corrections that were deleted, so an old export cannot bring them back. */
   deleted: string[];
+}
+
+/** Two computers that were one until a day, because the files of one were copied to the other. */
+export interface Fork {
+  with: string;
+  until: DayKey;
 }
 
 export const EXTRAS_VERSION = 1;
@@ -40,7 +48,7 @@ export const MAX_NAME = 200;
 export const MAX_CORRECTION_SECONDS = 24 * 60 * 60;
 
 export function emptyExtras(id: string): Extras {
-  return { version: EXTRAS_VERSION, id, restored: {}, sources: {}, corrections: [], deleted: [] };
+  return { version: EXTRAS_VERSION, id, restored: {}, sources: {}, forks: {}, corrections: [], deleted: [] };
 }
 
 export function readExtras(value: unknown): Extras {
@@ -56,6 +64,7 @@ export function readExtras(value: unknown): Extras {
     id: value.id,
     restored: value.restored === undefined ? {} : readDays(value.restored),
     sources: readSources(value.sources),
+    forks: readForks(value.forks),
     corrections: readCorrections(value.corrections).filter(({ id }) => !deleted.includes(id)),
     deleted,
   };
@@ -69,6 +78,14 @@ export function readSources(value: unknown): Record<string, Days> {
     }
   }
   return sources;
+}
+
+function readForks(value: unknown): Record<string, Fork> {
+  return Object.fromEntries(
+    Object.entries(isFields(value) ? value : {}).flatMap(([id, fork]) =>
+      isId(id) && isFields(fork) && isId(fork.with) && isDayKey(fork.until) ? [[id, { with: fork.with, until: fork.until }]] : []
+    )
+  );
 }
 
 export function isId(value: unknown): value is string {

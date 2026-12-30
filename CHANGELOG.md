@@ -46,6 +46,8 @@ and commands carry over.
 - `activity.json` keeps the format of 1.x, so windows with both versions can be
   open at once. Before 2.0 first writes to it, it keeps a copy as
   `activity.before-2.0.json`. Corrections and imports are in `almanac-2.json`.
+- Reload every window after the update. A window that still runs 1.3 or older
+  writes its own copy of the data over what other windows added.
 - **Delete all tracked data** also deletes the copies Almanac made.
 - A file from 0.x keeps its count of pasted characters, which 1.x read as zero.
 

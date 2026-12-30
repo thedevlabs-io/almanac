@@ -38,14 +38,14 @@ const full = { days, corrections, settings, today: TODAY };
 const none = { days: {}, corrections: [], settings: settingsWith(), today: TODAY };
 const month = { kind: "month", anchor: TODAY } as const;
 
-const dashboard = (more: Partial<DashboardState> = {}): View => dashboardView({ ...full, tab: "overview", choice: month, ...more });
+const dashboard = (more: Partial<DashboardState> = {}): View => dashboardView({ ...full, tab: "overview", choice: month, formId: "form-id-1", ...more });
 const report = (more: Partial<ReportState> = {}): View => reportView({ ...full, tab: "clients", choice: month, filter: [], ...more });
 const sidebar = (more: Partial<TodayState> = {}): View =>
   todayView({ ...full, choice: month, status: { state: "counting", reason: "Last activity: a file." }, project: { repo: EVIL, folder: EVIL }, ...more });
 
 function importScreen(): View {
   const file = readExport(exportOf({ days, extras: { ...emptyExtras("other-computer"), corrections } }), TODAY);
-  return importView(EVIL, previewImport({ days: {}, extras: emptyExtras("this-computer") }, file, { oldest: "2025-01-01", newId: () => "made-up-id" }), "computer");
+  return importView(EVIL, previewImport({ days: {}, extras: emptyExtras("this-computer") }, file, { oldest: "2025-01-01", newId: () => "made-up-id" }));
 }
 
 const screens: [string, View][] = [
@@ -53,7 +53,7 @@ const screens: [string, View][] = [
     [`dashboard ${tab}`, dashboard({ tab, day: TODAY })],
     [`dashboard ${tab}, a year`, dashboard({ tab, choice: { kind: "year", anchor: TODAY } })],
     [`dashboard ${tab}, custom`, dashboard({ tab, choice: { kind: "custom", from: shift(TODAY, -3), to: TODAY } })],
-    [`dashboard ${tab}, empty`, dashboardView({ ...none, tab, choice: month })],
+    [`dashboard ${tab}, empty`, dashboardView({ ...none, tab, choice: month, formId: "form-id-1" })],
   ]),
   ...REPORT_TABS.flatMap(({ value: tab }): [string, View][] => [
     [`report ${tab}`, report({ tab })],
@@ -180,7 +180,7 @@ test("where the days add up to other cents than the amount, the days say so", ()
     days: three, corrections: [], settings: settingsWith({ "report.rates": { acme: rate } }), today: TODAY, tab: "days", choice: month, filter: [],
   });
   const print = (rate: number): string => printPage(reportOf(state(rate)), state(rate).settings, { text: "", mono: "" });
-  const words = /rounded to the cent by itself/;
+  const words = /Each day is rounded by itself/;
   assert.match(reportView(state(100)).body, words);
   assert.doesNotMatch(reportView({ ...state(100), tab: "clients" }).body, words);
   assert.match(print(100), words);
@@ -193,20 +193,30 @@ test("where the days add up to other cents than the amount, the days say so", ()
 
 test("where VS Code runs elsewhere, no screen says that the data is on this computer", () => {
   assert.match(dashboard().body, /on this computer only/);
-  assert.match(dashboard({ place: "workspace" }).body, /in this workspace only/);
+  assert.match(dashboard({ elsewhere: true }).body, /only on the machine that runs this workspace/);
   const options = { oldest: "2025-01-01", newId: () => "made-up-id" };
   const file = readExport(exportOf({ days: { [TODAY]: day(TODAY, 30) }, extras: emptyExtras("other-computer") }), TODAY);
-  const html = importView("x", previewImport({ days, extras: emptyExtras("this-computer") }, file, options), "workspace").body;
-  assert.match(html, /from another workspace/);
-  for (const text of [html, dashboard({ place: "workspace" }).body]) {
+  const html = importView("x", previewImport({ days, extras: emptyExtras("this-computer") }, file, options)).body;
+  assert.match(html, /from somewhere else/);
+  for (const text of [html, dashboard({ elsewhere: true }).body]) {
     assert.doesNotMatch(text, /computer/);
   }
+});
+
+test("a file that only changes corrections can be merged", () => {
+  const options = { oldest: "2025-01-01", newId: () => "made-up-id" };
+  const one: Correction = { id: "correction-9", date: TODAY, seconds: 600, repo: "", note: "" };
+  const here = { days, extras: { ...emptyExtras("this-computer"), corrections: [one] } };
+  const file = readExport(exportOf({ days, extras: { ...emptyExtras("this-computer"), deleted: [one.id] } }), TODAY);
+  const { body } = importView("x", previewImport(here, file, options));
+  assert.match(body, /Corrections it deletes<\/dt><dd>1/);
+  assert.doesNotMatch(body, /disabled/);
 });
 
 test("a weekday off has no button that could not undo it", () => {
   const off = settingsWith({ "goals.dailyHours": 4, "goals.daysOff": ["wednesday"] });
   const marked = settingsWith({ "goals.dailyHours": 4, "goals.datesOff": [TODAY] });
-  const open = (with_: typeof off): string => dashboardView({ ...full, settings: with_, tab: "overview", choice: month, day: TODAY }).body;
+  const open = (with_: typeof off): string => dashboardView({ ...full, settings: with_, tab: "overview", choice: month, formId: "form-id-1", day: TODAY }).body;
   const side = (with_: typeof off): string => sidebar({ settings: with_ }).body;
   for (const html of [open(off), side(off)]) {assert.doesNotMatch(html, /data-send="dayOff"/);}
   for (const html of [open(marked), side(marked)]) {assert.match(html, /Not a day off/);}
@@ -219,7 +229,7 @@ test("the hours of a week can be read as a table too", () => {
 test("an import says when it had to work out whose file it is", () => {
   const options = { oldest: "2025-01-01", newId: () => "made-up-id" };
   const here = { days, extras: emptyExtras("this-computer") };
-  const text = (value: object): string => importView("x", previewImport(here, readExport(JSON.stringify({ version: 2, ...value }), TODAY), options), "computer").body;
+  const text = (value: object): string => importView("x", previewImport(here, readExport(JSON.stringify({ version: 2, ...value }), TODAY), options)).body;
   const longer = { ...days[TODAY], activeSeconds: 700 };
   assert.match(text({ days: { ...days, [TODAY]: longer } }), /Its days match the ones here/);
   assert.match(text({ days: { [TODAY]: day(TODAY, { seconds: 900, hour: 5 }) } }), /do not match the ones here/);
@@ -227,7 +237,7 @@ test("an import says when it had to work out whose file it is", () => {
 });
 
 test("the goal line leaves room for its label under the top of the chart", () => {
-  const { css } = dashboardView({ ...full, days: { [TODAY]: day(TODAY, 30) }, corrections: [], tab: "overview", choice: { kind: "week" } });
+  const { css } = dashboardView({ ...full, days: { [TODAY]: day(TODAY, 30) }, corrections: [], tab: "overview", choice: { kind: "week" }, formId: "form-id-1" });
   const [, at] = /bottom:([\d.]+)%/.exec(css) ?? [];
   assert.ok(Number(at) > 0 && Number(at) < 88, `${at}`);
 });

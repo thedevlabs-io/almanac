@@ -1,6 +1,6 @@
 import { fullDateText, type DayKey } from "../core/day";
 import type { Correction } from "../core/extras";
-import { duration, money, plural, signedDuration } from "../core/format";
+import { duration, money, plural, rateText, signedDuration } from "../core/format";
 import { resolveRange, type RangeChoice } from "../core/range";
 import type { Days } from "../core/record";
 import { buildReport, filterOptions, type Report, type Rounding } from "../core/report";
@@ -101,7 +101,7 @@ export function caveatTexts(report: Report, settings: Settings): string[] {
 
 /** Said beside the days, and only when somebody who adds them up would find another amount. */
 export const CENTS_APART =
-  "Each day is rounded to the cent by itself. An amount is a client's whole billable time at the rate, so the days can add up to a few cents more or less.";
+  "Each day is rounded by itself. A client's amount is all of its billable time at its rate, rounded once, so the days can add up to a little more or less.";
 
 function caveats(report: Report, settings: Settings): string {
   return caveatTexts(report, settings).map(note).join("");
@@ -135,10 +135,10 @@ function clientsTable(report: Report): string {
       const rate =
         client.rate === undefined
           ? button("Set rate", "rate", { value: client.client, tone: "plain", label: `Set the rate for ${client.client}` })
-          : button(money(client.rate * 100, report.currency), "rate", {
+          : button(rateText(client.rate, report.currency), "rate", {
               value: client.client,
               tone: "plain",
-              label: `Change the rate for ${client.client}, now ${money(client.rate * 100, report.currency)} an hour`,
+              label: `Change the rate for ${client.client}, now ${rateText(client.rate, report.currency)} an hour`,
             });
       return `<tr><th scope="row">${esc(client.client)}<span class="muted sub">${esc(client.repos.join(", "))}</span></th><td class="number">${
         client.days

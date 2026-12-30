@@ -376,7 +376,7 @@ test("deleting everything also deletes every copy Almanac made", async () => {
   const directory = await tempDir();
   await fs.copyFile(fixture("activity-1.5.1.json"), path.join(directory, "activity.json"));
   await fs.writeFile(path.join(directory, "activity.json.2026-08-20T09-30-00.corrupt"), "old");
-  for (const left of ["activity.json.1.ab.tmp", "almanac-2.json.1.ab.tmp", "before-import-x.json.1.ab.tmp", "activity.json.lock.ab.stale"]) {
+  for (const left of ["activity.json.tmp", "activity.json.1.ab.tmp", "almanac-2.json.1.ab.tmp", "before-import-x.json.1.ab.tmp", "activity.json.lock.ab.stale"]) {
     await fs.writeFile(path.join(directory, left), "left by a crash");
   }
   await fs.writeFile(path.join(directory, "somebody-elses.json"), "{}");
@@ -538,6 +538,91 @@ test("a crash anywhere in a change leaves the old data or the new, and nothing i
     const now = `${after} and ${after === 360 ? 1 : 0}`;
     assert.deepEqual([...seen].sort(), ["60 and 1", now].sort());
     assert.equal(seconds(store), after);
+  }
+});
+
+test("on a disk that is full nothing changes, now or later", async () => {
+  const directory = await tempDir();
+  const store = await opened(directory);
+  store.addTick(DATE, at(60));
+  await store.addCorrection(correction);
+  await store.flush();
+  store.addTick(DATE, at(15));
+  const real = createRequire(path.resolve("package.json"))("node:fs/promises") as typeof fs;
+  const { writeFile } = real;
+  for (const from of ["almanac-2.pending.json", "almanac-2.json", "activity.json."]) {
+    let full = false;
+    real.writeFile = ((target: string, ...rest: [string, { flag: string }]) => {
+      const name = path.basename(String(target));
+      full ||= name.startsWith(from) && !name.includes(".lock");
+      return full && !name.includes(".lock") ? Promise.reject(new Error("disk full")) : writeFile(target, ...rest);
+    }) as typeof writeFile;
+    try {
+      await assert.rejects(store.clear(), /disk full/, from);
+    } finally {
+      real.writeFile = writeFile;
+    }
+    const other = await opened(directory);
+    assert.equal(other.day(DATE).activeSeconds, 60, from);
+    assert.deepEqual(other.corrections, [correction]);
+    assert.equal(store.day(DATE).activeSeconds, 75, "and what was not written yet is still there");
+    assert.ok(!(await names(directory)).some((name) => name.endsWith(".tmp")));
+  }
+  await store.flush();
+  assert.equal((await activity(directory)).days[DATE]?.activeSeconds, 75);
+});
+
+test("a window that hung while another took the lock writes nothing over it", async () => {
+  const directory = await tempDir();
+  const [slow, quick] = [await opened(directory), await opened(directory)];
+  quick.addTick(DATE, at(60));
+  await quick.flush();
+  slow.addTick(DATE, at(30));
+  const lock = path.join(directory, "activity.json.lock");
+  const real = createRequire(path.resolve("package.json"))("node:fs/promises") as typeof fs;
+  const { writeFile } = real;
+  let hung = false;
+  real.writeFile = (async (target: string, ...rest: [string]) => {
+    await writeFile(target, ...rest);
+    if (!hung && path.basename(String(target)).startsWith("activity.json.") && String(target).endsWith(".tmp")) {
+      hung = true;
+      const old = new Date(Date.now() - 60 * 1000);
+      await fs.utimes(lock, old, old);
+      quick.addTick(DATE, at(60));
+      await quick.flush();
+    }
+  }) as typeof writeFile;
+  try {
+    await slow.flush();
+  } finally {
+    real.writeFile = writeFile;
+  }
+  assert.equal((await activity(directory)).days[DATE]?.activeSeconds, 120);
+  await slow.flush();
+  assert.equal((await activity(directory)).days[DATE]?.activeSeconds, 150);
+});
+
+test("the id in an export is the one this computer goes on with", async () => {
+  const directory = await tempDir();
+  await fs.copyFile(fixture("activity-1.5.1.json"), path.join(directory, "activity.json"));
+  const first = JSON.parse(await (await opened(directory)).export()) as { almanac: { id: string } };
+  const store = await opened(directory);
+  const second = JSON.parse(await store.export()) as { almanac: { id: string } };
+  assert.equal(second.almanac.id, first.almanac.id);
+});
+
+test("a change is finished when the file it was about to replace is gone", async () => {
+  const directory = await tempDir();
+  const store = await opened(directory);
+  store.addTick(DATE, at(60));
+  await store.addCorrection(correction);
+  await store.flush();
+  const { days } = await activity(directory);
+  const kept = { ...(await extras(directory)), sources: { "computer-two": days } };
+  for (const text of [undefined, "\0\0\0\0"]) {
+    await fs.writeFile(path.join(directory, "almanac-2.pending.json"), JSON.stringify({ before: days, days: {}, extras: kept }));
+    await (text === undefined ? fs.rm(path.join(directory, "activity.json")) : fs.writeFile(path.join(directory, "activity.json"), text));
+    assert.equal((await opened(directory)).day(DATE).activeSeconds, 60);
   }
 });
 

@@ -5,6 +5,7 @@ import * as vscode from "vscode";
 import { readCorrection, type CorrectionInput } from "../core/corrections";
 import { reportCsv } from "../core/csv";
 import { isDayKey } from "../core/day";
+import { isId } from "../core/extras";
 import { parseRange, resolveRange, stepRange, type RangeChoice } from "../core/range";
 import type { ImportMode, ImportPreview } from "../core/transfer";
 import { dashboardView, DASHBOARD_TABS, type DashboardState } from "./dashboardView";
@@ -12,7 +13,7 @@ import type { View } from "./html";
 import { importView } from "./importView";
 import { printPage } from "./printPage";
 import { reportOf, reportView, REPORT_TABS, type ReportState } from "./reportView";
-import { openPanel, place, Screen, today, type App, type Message } from "./screen";
+import { isElsewhere, openPanel, Screen, today, type App, type Message } from "./screen";
 import { todayView } from "./todayView";
 
 /** Commands that a button in a webview may run. A message cannot name any other. */
@@ -66,7 +67,8 @@ async function shared(message: Message): Promise<boolean> {
 export class Dashboard {
   private static open: Dashboard | undefined;
   private readonly screen: Screen;
-  private readonly state: Pick<DashboardState, "tab" | "choice" | "day" | "correct"> = {
+  private readonly state: Pick<DashboardState, "tab" | "choice" | "day" | "correct" | "formId"> = {
+    formId: randomUUID(),
     tab: "overview",
     choice: { kind: "week" },
   };
@@ -98,7 +100,7 @@ export class Dashboard {
       ...this.state,
       days: this.app.store.days,
       corrections: this.app.store.corrections,
-      place: place(),
+      elsewhere: isElsewhere(),
       settings: this.app.settings.current,
       today: today(),
     });
@@ -149,14 +151,19 @@ export class Dashboard {
       corrections: store.corrections,
       today: today(),
       oldest: store.oldest,
-      id: randomUUID(),
+      id: isId((value as { id?: unknown } | undefined)?.id) ? (value as { id: string }).id : randomUUID(),
     });
+    if (store.corrections.some(({ id }) => id === (value as { id?: unknown } | undefined)?.id)) {
+      // Sent twice before the page could answer. It is saved.
+      return;
+    }
     if ("problem" in correction) {
       this.screen.problem(correction.problem);
       return;
     }
     await store.addCorrection(correction);
     this.state.correct = undefined;
+    this.state.formId = randomUUID();
     const { from, to } = resolveRange(this.state.choice, today());
     if (correction.date < from || correction.date > to) {
       // Saved into a week that is not on screen would look like not saved.
@@ -262,17 +269,17 @@ export async function saveFile(
   text: string,
   action?: string
 ): Promise<vscode.Uri | undefined> {
-  const far = place() === "workspace";
-  // Elsewhere a bare name would mean the root of the server, where nobody may write.
-  const folder = far ? vscode.workspace.workspaceFolders?.[0]?.uri : undefined;
-  const defaultUri = folder ? vscode.Uri.joinPath(folder, name) : vscode.Uri.file(far ? path.join(homedir(), name) : name);
+  // Not in the repository, where a file with every client in it is soon committed.
+  const defaultUri = vscode.Uri.file(path.join(homedir(), name));
   const target = await vscode.window.showSaveDialog({ title, defaultUri, filters });
   if (!target) {
     return undefined;
   }
   await vscode.workspace.fs.writeFile(target, Buffer.from(text, "utf8"));
   // A browser on another computer cannot open the file, so there it is only said where it is.
-  const where = far ? `Saved in the workspace, to ${target.fsPath}. ${action ? "Download it from the Explorer to open or print it." : ""}`.trim() : `Saved to ${target.fsPath}`;
+  const far = isElsewhere();
+  const how = vscode.workspace.getWorkspaceFolder(target) ? " Download it from the Explorer to open it." : " Download it from there to open it.";
+  const where = far ? `Saved on the machine that runs this workspace, to ${target.fsPath}.${how}` : `Saved to ${target.fsPath}`;
   const actions = action && !far ? [action] : [];
   const choice = await vscode.window.showInformationMessage(where, ...actions);
   return choice && choice === action ? target : undefined;
@@ -320,7 +327,7 @@ export function askAboutImport(
   return new Promise((resolve) => {
     const panel = openPanel(app, "almanac.importPreview", "Import into Almanac");
     panel.onDidDispose(() => resolve(undefined));
-    new Screen(app, panel, "import", () => importView(name, preview, place()), ({ type, value }) => {
+    new Screen(app, panel, "import", () => importView(name, preview), ({ type, value }) => {
       if (type === "import" && (value === "merge" || value === "replace")) {
         resolve(value);
         panel.dispose();

@@ -42,8 +42,10 @@ export interface DashboardState {
   corrections: Correction[];
   settings: Settings;
   today: DayKey;
-  /** Where the data is, which is not in front of the person when VS Code runs elsewhere. A computer when left out. */
-  place?: "computer" | "workspace";
+  /** Whether the data is on another machine than the person, as with VS Code in a browser. */
+  elsewhere?: boolean;
+  /** The id that the correction in the form will get, so that sending the form twice saves it once. */
+  formId: string;
   tab: DashboardTab;
   choice: RangeChoice;
   /** A day that was clicked, shown in full. */
@@ -83,7 +85,7 @@ export function dashboardView(state: DashboardState): View {
   return {
     body: `${header(
       "Almanac",
-      state.place === "workspace" ? "How you work, in this workspace only." : "How you work, on this computer only.",
+      state.elsewhere ? "How you work, only on the machine that runs this workspace." : "How you work, on this computer only.",
       `${button("Client report", "open", { value: "report" })}${button("Export", "open", { value: "export", tone: "plain" })}`
     )}${tabs("Dashboard", DASHBOARD_TABS, state.tab)}${rangePicker(state.choice, range, state.today)}${tabPanel(state.tab, body)}`,
     css: sizes.css,
@@ -326,12 +328,12 @@ function when({ days, totals, range, sizes }: Context): string {
   </div>`;
 }
 
-function correctionsTab({ days, corrections, range, totals, corrected, today, correct = today }: Context): string {
+function correctionsTab({ days, corrections, range, totals, corrected, today, correct = today, formId }: Context): string {
   const list = [...correctionsIn(corrections, range.from, range.to)].sort((a, b) => b.date.localeCompare(a.date));
   const repos = [...new Set([...Object.values(days).flatMap((day) => Object.keys(day.projects)), ...corrections.map(({ repo }) => repo)])]
     .filter(Boolean)
     .sort((a, b) => a.localeCompare(b));
-  const form = `<form class="correct" data-form="correct">
+  const form = `<form class="correct" data-form="correct"><input type="hidden" name="id" value="${esc(formId)}">
     <div class="field"><label for="c-date">Day</label><input class="input" id="c-date" name="date" type="date" max="${today}" value="${correct}" required></div>
     <fieldset class="field"><legend>What to do</legend><div class="segmented">
       <label><input type="radio" name="direction" value="add" checked><span>Add</span></label>

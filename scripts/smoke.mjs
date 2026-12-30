@@ -230,6 +230,7 @@ const vscode = {
   },
   tasks: { onDidStartTask: event("taskStart"), onDidEndTask: event("taskEnd") },
   UIKind: { Desktop: 1, Web: 2 },
+  ExtensionKind: { UI: 1, Workspace: 2 },
   env: { uiKind: 1, remoteName: undefined, openExternal: async (target) => Boolean(contexts.push(["external", target.fsPath])) },
   extensions: {
     getExtension: () => ({
@@ -347,7 +348,15 @@ try {
   connected = false;
   await pass(3 * 60 * MINUTE);
   assert.ok((await written()).activeSeconds - last <= 15, "a window that is gone was counted");
+  /* What was typed into a tab without a connection arrives when it is back, and nobody may be there by then. */
+  window({ active: false });
+  fire("selection", { kind: 1 });
+  window({ focused: false });
+  window({ focused: true });
   connected = true;
+  await pass(20 * MINUTE);
+  assert.ok((await written()).activeSeconds - last <= 15, "old keys were counted as new ones");
+  window({ active: true });
   await pass(MINUTE);
   const back = (await written()).activeSeconds;
   assert.ok(back - last >= 30, "and it counts again once it is back");
@@ -360,15 +369,25 @@ try {
   window({ focused: false, active: false });
   await pass(MINUTE);
   now_ = await written();
-  const dayBefore = now_.activeSeconds;
   const repoBefore = now_.projects.acme.seconds;
 
   set("concurrentProjects", true);
   fire("taskEnd", {});
+  connected = false;
+  await pass(60 * MINUTE);
+  assert.ok((await written()).projects.acme.seconds - repoBefore <= 15, "the repository of a window that is gone was counted");
+  connected = true;
+  window({ focused: true, active: true });
+  await pass(MINUTE);
+  window({ focused: false, active: false });
+  await pass(MINUTE);
+  const repoThere = (await written()).projects.acme.seconds;
+  const dayThere = day().activeSeconds;
+  fire("taskEnd", {});
   await pass(5 * MINUTE);
   now_ = await written();
-  assert.equal(now_.activeSeconds, dayBefore, "the day is not longer for it");
-  assert.equal(now_.projects.acme.seconds - repoBefore, 5 * 60);
+  assert.equal(now_.activeSeconds, dayThere, "the day is not longer for it");
+  assert.equal(now_.projects.acme.seconds - repoThere, 5 * 60);
   step("with almanac.concurrentProjects, its repository goes on and the day does not");
   set("concurrentProjects", false);
 
@@ -467,8 +486,8 @@ try {
     answers.push(["save", uri(path.join(temporary, "report.html"))]);
     await run("printReport");
     assert.equal(contexts.length, opened_, "a browser was sent to a file it cannot reach");
-    assert.equal(said.at(-2)[1].defaultUri.fsPath, path.join(opened, path.basename(said.at(-2)[1].defaultUri.fsPath)));
-    assert.match(said.at(-1)[1], /Saved in the workspace, to .*report\.html.*Download it/);
+assert.equal(path.dirname(said.at(-2)[1].defaultUri.fsPath), os.homedir());
+    assert.match(said.at(-1)[1], /Saved on the machine that runs this workspace, to .*report\.html\. Download it from there/);
     assert.equal(said.at(-1).length, 2, "and no button that would do nothing");
   }
   Object.assign(vscode.env, { uiKind: 1, remoteName: undefined });

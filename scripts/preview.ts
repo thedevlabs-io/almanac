@@ -115,7 +115,7 @@ const full = { days: inventedDays(), corrections, settings: cleanSettings((key) 
 const none = { days: {}, corrections: [], settings: cleanSettings(() => undefined), today: TODAY };
 
 const dashboard = (name: string, tab: DashboardTab, choice: RangeChoice, more: Partial<DashboardState> = {}): void =>
-  write(`dashboard-${name}`, "dashboard", dashboardView({ ...full, tab, choice, ...more }));
+  write(`dashboard-${name}`, "dashboard", dashboardView({ ...full, tab, choice, formId: "preview-form", ...more }));
 dashboard("week", "overview", week);
 dashboard("month-day", "overview", { kind: "month", anchor: TODAY }, { day: shift(TODAY, -1) });
 dashboard("year", "overview", { kind: "year", anchor: TODAY });
@@ -125,7 +125,7 @@ dashboard("where", "where", { kind: "month", anchor: TODAY });
 dashboard("when", "when", { kind: "year", anchor: TODAY });
 dashboard("corrections", "corrections", { kind: "month", anchor: TODAY });
 for (const tab of ["overview", "review", "where", "when", "corrections"] as const) {
-  write(`dashboard-empty-${tab}`, "dashboard", dashboardView({ ...none, tab, choice: week }));
+  write(`dashboard-empty-${tab}`, "dashboard", dashboardView({ ...none, tab, choice: week, formId: "preview-form" }));
 }
 
 const report = (name: string, more: Partial<ReportState> = {}, state = full): void =>
@@ -150,7 +150,7 @@ sidebar("empty", none, { status: { state: "stopped", reason: "Nothing has happen
 const options = { oldest: shift(TODAY, -730), newId: () => "preview-new-id" };
 const other = readExport(exportOf({ days: Object.fromEntries(Object.entries(full.days).slice(-60)), extras: { ...emptyExtras("preview-other"), corrections } }), TODAY);
 const mine = { days: Object.fromEntries(Object.entries(full.days).slice(0, -30)) as Record<DayKey, Days[DayKey]>, extras: emptyExtras("preview-mine") };
-write("import", "import", importView("almanac-export.json", previewImport(mine, other, options), "computer"));
+write("import", "import", importView("almanac-export.json", previewImport(mine, other, options)));
 
 const font = (name: string): string => readFileSync(`media/fonts/${name}`).toString("base64");
 writeFileSync(
