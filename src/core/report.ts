@@ -102,7 +102,7 @@ export interface ReportRow {
   corrected: number;
   /** The two together, rounded up, never below zero. */
   billable: number;
-  /** Undefined when the client has no rate. */
+  /** The rate times `billable`, to the cent. Undefined when the client has no rate. */
   cents?: number;
 }
 
@@ -121,8 +121,10 @@ export interface Report {
   tracked: number;
   corrected: number;
   billable: number;
-  /** The total of every client that has a rate. Undefined when none has. */
+  /** The clients' amounts added up. Undefined when no client has a rate. */
   cents?: number;
+  /** Whether a client's days, each rounded to the cent, add up to something else than the client's amount. */
+  centsApart: boolean;
   /** Clients with time and no rate, whose time is not in `cents`. */
   unrated: string[];
   /** Corrections for a day as a whole, which belong to no client and are not in here. */
@@ -188,8 +190,7 @@ export function buildReport(
         tracked: entry.tracked,
         corrected: entry.corrected,
         billable,
-        // To the cent per row, so that the rows of an invoice add up to its total.
-        ...(rate === undefined ? {} : { cents: toCents((billable / 3600) * rate) }),
+        ...(rate === undefined ? {} : { cents: toCents(billable, rate) }),
       });
     }
   }
@@ -207,15 +208,37 @@ export function buildReport(
     corrected: sumOf(rows.map((row) => row.corrected)),
     billable: sumOf(rows.map((row) => row.billable)),
     ...(rated.length > 0 ? { cents: sumOf(rated.map((client) => client.cents ?? 0)) } : {}),
+    centsApart: rated.some(
+      ({ client, cents }) => cents !== sumOf(rows.filter((row) => row.client === client).map((row) => row.cents ?? 0))
+    ),
     unrated: clients.filter((client) => client.cents === undefined).map(({ client }) => client),
     unassigned,
     leftOut,
   };
 }
 
-/** Half a cent rounds up. 0.145 is a little less than that in binary, so the error is cut off first. */
-function toCents(money: number): number {
-  return Math.round(Number((money * 100).toPrecision(12)));
+/** Half a cent rounds up. 14.5 can come out a little less than that in binary, so the error is cut off first. */
+function toCents(billable: number, rate: number): number {
+  return Math.round(Number(((billable * rate) / 36).toPrecision(12)));
+}
+
+/**
+ * The amount of each row, with the cents placed so that every client's rows add
+ * up to that client's amount. For a file whose reader will add them up.
+ *
+ * A row gets what its client's amount grows by when its time is added. That is
+ * never more than a cent away from its own amount, never below zero, and nothing
+ * for a row without billable time.
+ */
+export function spreadCents({ rows, clients }: Report): (number | undefined)[] {
+  const rates = new Map(clients.map(({ client, rate }) => [client, rate]));
+  const billed = new Map<string, number>();
+  return rows.map(({ client, billable }) => {
+    const rate = rates.get(client);
+    const before = billed.get(client) ?? 0;
+    billed.set(client, before + billable);
+    return rate === undefined ? undefined : toCents(before + billable, rate) - toCents(before, rate);
+  });
 }
 
 /** A rate of zero is a rate: work done for free is still on the invoice. */
@@ -227,20 +250,21 @@ function rateOf(client: string, rates: Record<string, number>): number | undefin
 function clientRows(rows: ReportRow[], rates: Record<string, number>): ClientRow[] {
   const clients = new Map<string, ClientRow>();
   for (const row of rows) {
-    const rate = rateOf(row.client, rates);
     const total = clients.get(row.client) ?? {
       client: row.client, repos: [], tracked: 0, corrected: 0, billable: 0, days: 0,
-      ...(rate === undefined ? {} : { rate, cents: 0 }),
     };
     total.repos = [...new Set([...total.repos, ...row.repos])];
     total.tracked += row.tracked;
     total.corrected += row.corrected;
     total.billable += row.billable;
     total.days += 1;
-    if (total.cents !== undefined) {
-      total.cents += row.cents ?? 0;
-    }
     clients.set(row.client, total);
   }
-  return [...clients.values()].sort((a, b) => b.billable - a.billable || a.client.localeCompare(b.client));
+  return [...clients.values()]
+    .map((total) => {
+      const rate = rateOf(total.client, rates);
+      // From the whole time, rounded once, so that it is the hours times the rate to whoever checks it.
+      return rate === undefined ? total : { ...total, rate, cents: toCents(total.billable, rate) };
+    })
+    .sort((a, b) => b.billable - a.billable || a.client.localeCompare(b.client));
 }

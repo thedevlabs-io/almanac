@@ -3,7 +3,9 @@ import { hoursDecimal, money, signedDuration } from "../core/format";
 import type { Report } from "../core/report";
 import type { Settings } from "../core/settings";
 import { esc } from "./html";
-import { caveatTexts, ROUNDING_WORDS } from "./reportView";
+import { caveatTexts, CENTS_APART, ROUNDING_WORDS } from "./reportView";
+
+const HOURS_APART = "Hours are shown to two places. Amounts are worked out from the exact time.";
 
 /**
  * A report as one file for paper, or for "Save as PDF" in a browser. Everything
@@ -13,6 +15,10 @@ import { caveatTexts, ROUNDING_WORDS } from "./reportView";
 export function printPage(report: Report, settings: Settings, fonts: { text: string; mono: string }): string {
   const { currency } = report;
   const amounts = report.cents !== undefined;
+  // Hours are printed to two places. Where that is not what was billed, a reader with a calculator should know.
+  const hoursApart = report.clients.some(
+    ({ billable, rate, cents: amount }) => rate !== undefined && Math.abs(Number(hoursDecimal(billable)) * rate * 100 - (amount ?? 0)) > 0.51
+  );
   const cents = (value: number | undefined): string => (value === undefined ? "" : esc(money(value, currency)));
   const heads = ["Tracked", "By hand", "Billable"].map((text) => `<th class="n">${text}, h</th>`).join("");
   const hours = (row: { tracked: number; corrected: number; billable: number }): string =>
@@ -67,6 +73,7 @@ ${caveatTexts(report, settings).map((text) => `<p>${esc(text)}</p>`).join("")}
         `<tr><th>${fullDateText(row.date)}</th><td>${esc(row.client)}</td>${hours(row)}${amounts ? `<td class="n">${cents(row.cents)}</td>` : ""}</tr>`
     )
     .join("")}</tbody></table>
+${report.centsApart ? `<p>${esc(CENTS_APART)}</p>` : ""}${hoursApart ? `<p>${esc(HOURS_APART)}</p>` : ""}
 </body></html>
 `;
 }

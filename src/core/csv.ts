@@ -1,5 +1,5 @@
 import { hoursDecimal } from "./format";
-import type { Report } from "./report";
+import { spreadCents, type Report } from "./report";
 
 /**
  * One CSV field of text.
@@ -16,11 +16,17 @@ export function csvText(value: string): string {
   return /[",;\t\r\n']/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
-/** The first five columns are those of 1.x, in the same order, so a sheet built on them still works. */
+/**
+ * The first five columns are those of 1.x, in the same order, so a sheet built on
+ * them still works. The amounts of a client add up to that client's amount in the
+ * report, because adding them up is what a sheet is for.
+ */
 export function reportCsv(report: Report): string {
   const lines = ["date,client,repositories,tracked_hours,billable_hours,by_hand_hours,rate,amount,currency"];
   const rates = new Map(report.clients.map(({ client, rate }) => [client, rate]));
-  for (const row of report.rows) {
+  const cents = spreadCents(report);
+  for (const [index, row] of report.rows.entries()) {
+    const amount = cents[index];
     const rate = rates.get(row.client);
     lines.push(
       [
@@ -32,7 +38,7 @@ export function reportCsv(report: Report): string {
         // A number we made ourselves, so its minus sign is safe to leave bare.
         (row.corrected / 3600).toFixed(2),
         rate === undefined ? "" : rate.toFixed(2),
-        row.cents === undefined ? "" : (row.cents / 100).toFixed(2),
+        amount === undefined ? "" : (amount / 100).toFixed(2),
         rate === undefined ? "" : csvText(report.currency),
       ].join(",")
     );

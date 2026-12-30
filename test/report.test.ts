@@ -47,16 +47,52 @@ test("rounding is per client per day, and the raw time stays beside it", () => {
   assert.equal(report.clients[0]?.days, 2);
 });
 
-test("an amount is the rate times the billable time, and its rows add up to it", () => {
+test("an amount is a client's whole billable time at the rate, rounded once", () => {
   const days = Object.fromEntries(
     ["2026-08-01", "2026-08-02", "2026-08-03"].map((date) => [date, day(date, work("acme", 1000), work("notes", 1000))])
   );
   const report = buildReport(days, [], days_("2026-08-01", "2026-08-03"), billing({ rates: { acme: 100 } }));
   assert.equal(report.rows[0]?.cents, 2778, "1000 seconds at 100 an hour is 27.777");
-  assert.equal(report.cents, 3 * 2778, "the total is what the printed rows add up to");
+  assert.equal(report.cents, 8333, "3000 seconds are 83.333, and not three times 27.78");
+  assert.equal(report.centsApart, true);
   assert.deepEqual(report.unrated, ["notes"], "and it says whose time is not in it");
   assert.equal(buildReport(days, [], days_("2026-08-01"), billing()).cents, undefined, "no rate is not an amount of zero");
   assert.equal(buildReport(days, [], days_("2026-08-01"), billing({ rates: { acme: 0 } })).cents, 0, "a rate of zero is");
+});
+
+test("10h 30m at 75.50 is 792.75, however the days were rounded", () => {
+  const dates = Array.from({ length: 9 }, (_, index) => `2026-08-0${index + 1}`);
+  const quarters = [6, 4, 5, 4, 5, 5, 4, 5, 4];
+  const days = Object.fromEntries(dates.map((date, index) => [date, day(date, work("shop", (quarters[index] ?? 0) * 900 - 60))]));
+  const range = days_("2026-08-01", "2026-08-09");
+  const report = buildReport(days, [], range, billing({ rates: { shop: 75.5 }, rounding: "15m" }));
+  assert.equal(report.billable, 10.5 * 3600);
+  assert.equal(report.clients[0]?.cents, 79275);
+  assert.equal(report.cents, 79275);
+  assert.notEqual(report.rows.reduce((sum, row) => sum + (row.cents ?? 0), 0), 79275);
+  assert.equal(report.centsApart, true);
+});
+
+test("the total is the clients' amounts, and a rate changes nothing but amounts", () => {
+  const dates = ["2026-08-01", "2026-08-02", "2026-08-03"];
+  const days = Object.fromEntries(dates.map((date) => [date, day(date, work("acme", 1000, "src"), work("acme", 500), work("orbit", 1000), work("free", 1000))]));
+  const hand = [byHand("2026-08-02", -1600, "acme"), byHand("2026-08-03", 100, "orbit")];
+  const built = (rates: Record<string, number>, filter: string[] = []) =>
+    buildReport(days, hand, days_("2026-08-01", "2026-08-03"), billing({ rates }), filter);
+  for (const filter of [[], ["acme"], ["acme/src", "orbit"]]) {
+    const report = built({ acme: 100, orbit: 33.33, free: 0 }, filter);
+    for (const client of report.clients) {
+      assert.equal(client.cents, Math.round((client.billable * (client.rate ?? 0)) / 36), client.client);
+    }
+    assert.equal(report.cents, report.clients.reduce((sum, { cents = 0 }) => sum + cents, 0));
+    const bare = ({ clients, rows, tracked, billable, corrected }: ReturnType<typeof built>) => ({
+      tracked, billable, corrected, rows: rows.map(({ cents: _, ...row }) => row), clients: clients.map(({ cents: _, rate: __, ...row }) => row),
+    });
+    assert.deepEqual(bare(report), bare(built({}, filter)));
+  }
+  assert.equal(built({ free: 0 }).centsApart, false, "nothing to explain at a rate of zero");
+  assert.equal(built({}).centsApart, false);
+  assert.equal(buildReport(days, [], days_("2026-08-01"), billing({ rates: { acme: 100 } })).centsApart, false, "nor on one day");
 });
 
 test("time by hand is billed with its client and shown apart from the tracked time", () => {
@@ -138,6 +174,33 @@ test("the CSV starts with the columns of 1.x and quotes what would break it", ()
     "date,client,repositories,tracked_hours,billable_hours,by_hand_hours,rate,amount,currency",
     '2026-08-01,"Ac""me, Ltd",repo,1.00,0.50,-0.50,90.00,45.00,USD',
   ]);
+});
+
+test("the amounts in the CSV add up to the report, client by client", () => {
+  let seed = 3;
+  const random = (below: number): number => (seed = (seed * 48271) % 2147483647) % below;
+  for (let round = 0; round < 200; round += 1) {
+    const dates = Array.from({ length: 28 }, (_, index) => `2026-08-${String(index + 1).padStart(2, "0")}`);
+    const days = Object.fromEntries(
+      dates.map((date) => [date, day(date, work("acme", 15 * random(900)), work("orbit", 15 * random(900), "app"), work("notes", 60))])
+    );
+    const hand = dates.slice(0, 5).map((date) => byHand(date, 60 * (random(200) - 150), "acme"));
+    const rates = { acme: random(20000) / 100, orbit: round % 5 === 0 ? 0 : random(200000) / 1000 };
+    const rounding = round % 2 ? "15m" : "none";
+    const report = buildReport(days, hand, days_("2026-08-01", "2026-08-28"), billing({ rates, rounding }), round % 3 ? [] : ["acme", "orbit/app"]);
+    const lines = reportCsv(report).trimEnd().split("\n").slice(1).map((line) => line.split(","));
+    const cents = (client?: string): number =>
+      lines.filter((line) => !client || line[1] === client).reduce((sum, line) => sum + Math.round(Number(line[7]) * 100), 0);
+    assert.equal(cents(), report.cents);
+    for (const client of report.clients) {
+      assert.equal(cents(client.client), client.cents ?? 0);
+    }
+    lines.forEach((line, index) => {
+      const own = report.rows[index]?.cents;
+      assert.equal(line[7] === "", own === undefined, "no rate, no amount");
+      assert.ok(Number(line[7]) >= 0 && Math.abs(Math.round(Number(line[7]) * 100) - (own ?? 0)) <= 1);
+    });
+  }
 });
 
 test("a filtered CSV holds only what was chosen", () => {

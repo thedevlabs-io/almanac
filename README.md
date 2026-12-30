@@ -60,6 +60,8 @@ A workshop away from the desk, or a window left open: add or remove the time by 
 
 Give repositories a client with **Set the client for this repository**, and a client an hourly rate. A report lists each client per day, narrowed to the repositories and folders you choose, rounded per day if you like, and always with the exact tracked time beside it. A repository with no client is listed under its own name, and time that no amount includes is named.
 
+A client's amount is all of its billable time at its rate, rounded to the cent once. Each day is rounded by itself, so the days can add up to a few cents more or less, and the report says when they do. In the CSV the cents are placed so that they add up: a day there can be a cent apart from the same day on the screen.
+
 **Export report as CSV** writes a file for a spreadsheet. Names are written so that a spreadsheet shows them and does not run them as a formula. **Save report to print** writes one page that needs nothing else, for paper or for "Save as PDF" in a browser.
 
 ## Your data

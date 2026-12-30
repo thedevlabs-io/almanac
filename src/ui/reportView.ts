@@ -99,6 +99,10 @@ export function caveatTexts(report: Report, settings: Settings): string[] {
   ];
 }
 
+/** Said beside the days, and only when somebody who adds them up would find another amount. */
+export const CENTS_APART =
+  "Each day is rounded to the cent by itself. An amount is a client's whole billable time at the rate, so the days can add up to a few cents more or less.";
+
 function caveats(report: Report, settings: Settings): string {
   return caveatTexts(report, settings).map(note).join("");
 }
@@ -167,6 +171,6 @@ function daysTable(report: Report): string {
             row.billable
           )}</td><td class="number">${row.cents === undefined ? "" : esc(money(row.cents, report.currency))}</td></tr>`
       )
-      .join("")}</tbody></table></div>`
+      .join("")}</tbody></table></div>${report.centsApart ? note(CENTS_APART) : ""}`
   );
 }

@@ -25,6 +25,12 @@ and commands carry over.
   reports count both.
 - **Hourly rates** and amounts in client reports, a currency, and a report saved
   as one page to print.
+- A client's amount is its whole billable time at its rate, rounded once, so it
+  is what anybody gets who checks it: 10h 30m at 75.50 is 792.75. Days are
+  rounded one by one and can add up to a few cents more or less, and the report
+  says when they do. The CSV has one row per day and will be added up in a
+  spreadsheet, so there the cents are placed to add up to each client's amount.
+  A day in it can be a cent apart from the same day in the report.
 - **Import** of an export, with a preview first and a backup before it writes.
   Merge or replace. Importing the same file twice counts nothing twice.
 

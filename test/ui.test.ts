@@ -174,6 +174,23 @@ test("the printed report loads nothing, and holds what the screen does", () => {
   assert.match(html, /has no repository/);
 });
 
+test("where the days add up to other cents than the amount, the days say so", () => {
+  const three = Object.fromEntries([0, 1, 2].map((back) => shift(TODAY, -back)).map((date) => [date, day(date, { seconds: 1000, hour: 9, project: { repo: "acme", folder: "." } })]));
+  const state = (rate: number): ReportState => ({
+    days: three, corrections: [], settings: settingsWith({ "report.rates": { acme: rate } }), today: TODAY, tab: "days", choice: month, filter: [],
+  });
+  const print = (rate: number): string => printPage(reportOf(state(rate)), state(rate).settings, { text: "", mono: "" });
+  const words = /rounded to the cent by itself/;
+  assert.match(reportView(state(100)).body, words);
+  assert.doesNotMatch(reportView({ ...state(100), tab: "clients" }).body, words);
+  assert.match(print(100), words);
+  assert.match(print(100), /worked out from the exact time/, "0.83 hours at 100 is not 83.33");
+  for (const text of [reportView(state(36)).body, reportView(state(0)).body, print(0)]) {
+    assert.doesNotMatch(text, words);
+    assert.doesNotMatch(text, /exact time/);
+  }
+});
+
 test("a weekday off has no button that could not undo it", () => {
   const off = settingsWith({ "goals.dailyHours": 4, "goals.daysOff": ["wednesday"] });
   const marked = settingsWith({ "goals.dailyHours": 4, "goals.datesOff": [TODAY] });
