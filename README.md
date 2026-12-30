@@ -1,224 +1,151 @@
 # Almanac
 
-Local-only heatmaps and streaks for how you actually work. Days, languages,
-repositories and hours, tracked honestly, on your machine and nowhere else.
+How you work in VS Code: days, repositories, languages and hours, counted honestly and sent nowhere.
 
-## What counts as work
+![A week against the week before it: time in total, by time of day, by repository and by language](media/walkthrough/review.dark.webp)
 
-The clock runs when two things are true at once.
+- **Today** in the sidebar: your time, this repository, your goals, and why the clock is running or not.
+- **Goals** for a day or a week, with days off that do not break a streak.
+- **A review** of any week or month against the one before it.
+- **Client reports** with hourly rates, as CSV or as a page to print.
+- **Corrections** by hand, always shown apart from what was tracked.
+- **Import and export**, so a new computer can carry on where the old one stopped.
 
-**Your window has focus.** Switch to a browser or Slack and the clock stops
-immediately. This is what stops a focused window on a second monitor from
-banking a meeting you were not in.
+There is no account and no network code.
 
-**Something happened in the window recently.** Anything does:
+## What counts
 
-- typing, scrolling or moving the cursor in a file
-- running a command in the terminal, and output arriving from one
-- stepping through a debugger, or a task running
-- switching tabs or opening a preview
+A minute counts when two things are true at once.
 
-"Recently" is 15 minutes by default (`almanac.idleMinutes`), so reading a long
-file or thinking is not scored as idle.
+1. **This window has focus.** Switch to a browser or a chat and the clock stops at once.
+2. **You did something in it** in the last 15 minutes. `almanac.idleMinutes` changes how long, so reading and thinking are not lost.
 
-### Why terminal work counts
+Typing, scrolling, a terminal, a debugger, a notebook: they are all equal. A day in the terminal is a day of work.
 
-Typing in the integrated terminal raises no event an extension can observe. VS
-Code, however, tracks whether its own window has been interacted with recently
-and exposes that as `window.state.active`. Almanac polls it. That single fact
-covers terminal keystrokes and the settings editor, which reach an extension no
-other way. (Reading in the Simple Browser does not count: a webview is its own
-document, and its input never reaches the flag.)
+Output from a running command, a task, or an agent that edits your files shows that work goes on. It does not show that you are there. So it extends a clock that you started, up to 30 minutes after you last did something yourself (twice the idle time), and it never starts one. A dev server that prints through your lunch does not bank your lunch.
 
-For the case that misses, watching a twenty minute test run without touching
-anything, Almanac follows the output stream of running shell commands. Only the
-fact that output arrived is used. The bytes themselves are never inspected.
+Time asleep is not counted. A window that VS Code restores at login counts nothing until you use it.
 
-That second mechanism is bounded, because output proves work is happening and
-not that you are still in the chair. Machine evidence (command output, a watch
-task restarting, an agent editing an open file, a debugger landing on a frame)
-extends a clock you opened for at most **twice the idle window**, 30 minutes at
-the default, past the last thing you actually did. It can never open a clock on
-its own. So a focused window running `tail -f` while you are at lunch stops
-counting after half an hour rather than banking the whole break.
+When a figure looks wrong, run **Almanac: Why am I idle right now?**. The sidebar and the status bar say the same.
 
-If the count ever looks wrong, run **Almanac: Why am I idle right now?**. It
-tells you exactly what state the clock is in and why.
+## Screens
 
-## Repositories, not folders
+Every screen names the days its figures cover. Choose a week, a month, 52 weeks or your own dates, and step back and forward.
 
-Almanac walks up from each folder you open until it finds a `.git` entry, and
-records your time against that repository.
+| Dashboard tab | What it answers |
+| --- | --- |
+| Overview | How much, on which days, and what a day held when you click it |
+| Review | What changed since the range before, by repository, language and time of day |
+| Where | Which repositories and folders, and which languages |
+| When | Which hours and weekdays, and what kept the clock running |
+| Corrections | What was added or removed by hand |
 
-Open a monorepo, or open one package inside it, and both land in the same place:
+A range that is not over is compared with the same days of the one before, so a Wednesday is never held against a whole week.
 
-```
-acme-platform            6h 40m
-  └ apps                 4h 10m
-      └ web              4h 10m   opened directly
-  └ services             2h 30m
-      └ billing          2h 30m   opened directly
-```
+### Repositories
 
-Folders you never opened on their own, `apps` and `services` here, carry only
-the total of what is beneath them, which is what makes the ones you did open
-distinguishable.
+Time belongs to the Git repository around the folder you opened. Open a monorepo, or one package in it, and both are counted under the same repository, with the folder beneath it.
 
-Stored: the repository folder name, and the path from the repository root to the
-folder you opened. Never an absolute path, never a file name. Turn it off with
-`almanac.trackProjects`.
+With two windows on two repositories, an hour is one hour, divided by which window had focus. Turn on `almanac.concurrentProjects` to count each repository in its own window instead. Your day stays one hour, the repositories can add up to more, and every screen where they do says so.
 
-### Two windows, two repositories
+### Goals and streaks
 
-Only the focused window adds to your day, so an hour spent switching between two
-VS Code windows is one hour, split between their repositories by which one had
-focus. That is the default and the honest reading of "how long did I work".
+A daily goal, a weekly goal, both or neither. Weekdays and single dates can be days off: they ask nothing of you, and a streak steps over them. What you do on one still counts.
 
-If the two windows are two clients and you want each to see the full hour, turn
-on `almanac.concurrentProjects`. A window you have switched away from then keeps
-its repository's clock running on the same rule as the day's clock, focus aside:
-something has to have happened in it since you left, inside the idle window,
-and machine evidence alone carries it no further than two idle windows past the
-last thing you did there. A window you switched away from and nothing happens
-in stops at once. Your day still shows one hour.
-The repository rows and the client report show an hour each, and both pages say
-so when the setting is on, because the rows no longer add up to the day. Two
-windows open on the same repository count it twice.
+### Corrections
 
-Almanac asks which you want the first time it notices a second window, and
-**Almanac: Choose how several windows count** switches it at any time.
+A workshop away from the desk, or a window left open: add or remove the time by hand, with a note. The tracked figures are never edited. Goals and client reports count both and show both. The calendar, streaks, hours and languages are tracked time only.
 
-## Privacy
+### Client reports
 
-There is no network code. No account, no sync, no telemetry. The dashboard's
-content security policy has no `connect-src`, so the panel cannot make a request
-even if some future change tried to.
+Give repositories a client with **Set the client for this repository**, and a client an hourly rate. A report lists each client per day, narrowed to the repositories and folders you choose, rounded per day if you like, and always with the exact tracked time beside it. A repository with no client is listed under its own name, and time that no amount includes is named.
 
-Everything is one JSON file in this extension's global storage, holding one
-aggregate record per calendar day: seconds split by hour, language, repository
-and kind of activity; counts of edits, saves, distinct files, sessions and your
-own commits; and how much text was typed against how much arrived in blocks.
+A client's amount is all of its billable time at its rate, rounded to the cent once. Each day is rounded by itself, so the days can add up to a few cents more or less, and the report says when they do. In the CSV the cents are placed so that they add up: a day there can be a cent apart from the same day on the screen.
 
-It does not hold file names, paths, contents, terminal output, commit messages,
-or any record of when you pressed a key. A day is a total, not a timeline.
+**Export report as CSV** writes a file for a spreadsheet. Names are written so that a spreadsheet shows them and does not run them as a formula. **Save report to print** writes one page that needs nothing else, for paper or for "Save as PDF" in a browser.
 
-- **Almanac: Export my data to JSON** gives you the whole file.
-- **Almanac: Delete all tracked data** destroys it.
+## Your data
 
-## Reading the dashboard
+Everything is in two files in this extension's storage folder on your computer. With VS Code in a browser, over SSH, in WSL or in a dev container, extensions run on the other side, so the files are there: with the server, the distribution or the container, and gone when it is deleted.
 
-Six figures sit across the top and stay there: today, the last 52 weeks, your
-average active day, days active, the streak, and commits. Under them are three
-tabs, and whichever one is open those six do not move.
+- `activity.json`: totals per day. Seconds per hour, language, repository, folder and kind of activity. Counts of edits, saves, files, sessions and your own commits.
+- `almanac-2.json`: corrections and imports.
 
-**Activity** is the calendar grid, one square per day of the year, with weekday
-labels down the side and month labels across the top. Levels are cut against
-your busiest day rather than a fixed number of hours, so a part-time week and a
-full-time week both have shape, and the legend names what each shade is worth.
-Hovering a square names the day, the time, and the repository and language most
-of it went to. Clicking one opens that day underneath: the hours it spanned, its
-repositories and folders, languages, what held the clock open, and the counts.
-Beside the grid are the last seven days, your milestones, the raw tallies, and
-your lifetime figures, which are deliberately not windowed.
+Almanac never stores what you type, file names, full paths, terminal output, commit messages, or a list of when you did what. Days older than `almanac.retentionDays` are deleted.
 
-**Where** is the repository tree and the language split.
+**Export my data to JSON** writes all of it to one file. **Import data from an export** shows what a file would change before anything is written, and saves a copy of what you have first.
 
-**When and how** folds the year into 24 hours, then into a weekday-by-hour grid
-shaded against its own busiest hour, so it answers whether your Saturdays look
-like your Tuesdays. Beside it: what held the clock open, and how much text was
-typed against how much arrived in blocks.
+- **Merge** adds what is missing. Importing the same file twice, or files from two computers that already hold each other's days, never counts anything twice.
+  A file from Almanac 1.x does not say which computer made it. Almanac works that out from its days, and the preview says what it took it for.
+- **Replace** puts the file in place of everything here.
 
-There is no week, month or quarter control. The grid already shows every day and
-the table already shows the last seven, and a range control made figures like
-"average day" mean something different without saying so.
+Clients, rates and goals are VS Code settings and are not in an export.
 
-## Reading the report
+**Delete all tracked data** deletes both files and every copy that Almanac made. Files you exported stay where you saved them.
 
-The report is the same page, billing instead of activity. Its strip carries the
-billable and tracked totals, the working days, the client count and the rounding
-in force. Above the tabs is a filter: one checkbox per repository and one per
-folder inside it, with the time each holds. Tick a few and both tables and the
-CSV cover exactly those. Ticking a folder includes everything beneath it, and
-an export made under a filter is named `-filtered` so it cannot be mistaken for
-the whole range months later.
+### Coming from 1.x
 
-**By client** maps repository time to clients, with an unmapped repository
-billing under its own name rather than disappearing. **Day by day** is one row
-per client per day, which is the shape the CSV takes.
+Your history is all there, with the same totals. Before 2.0 first writes, it keeps your old file as `activity.before-2.0.json` in the same folder. A window that still runs 1.x can stay open beside one with 2.0, and neither loses what the other counted.
 
-## Branding
-
-Almanac's panels use [The Dev Labs design system](https://github.com/thedevlabs-io/design-system),
-consumed as a git submodule exactly as the website, learning portal and
-community apps do. `npm run tokens` regenerates `src/ui/brand.ts` from
-`design-system/design-tokens.json` and copies the webfonts into `media/fonts/`,
-so bumping the submodule is all it takes to follow a brand change.
-
-The split is deliberate. Backgrounds, text and borders come from
-`var(--vscode-*)`, so a panel belongs inside whatever theme you run, high
-contrast included. The design system supplies what carries identity: flask
-orange for the heat ramp, bars and punchcard, Space Grotesk and IBM Plex Mono,
-and the token radius and spacing scale.
-
-Light and dark are decided by **VS Code's active colour theme**, never by the
-OS. A dark editor on a light machine gets a dark-appropriate accent, which is
-the opposite of what a `prefers-color-scheme` media query would do. The accent
-darkens to `#d9660c` as text on light themes to hold AA contrast.
-
-The fonts ship inside the extension and load through webview URIs. The CSP
-allows `font-src` from the extension's own resources and nothing else, so there
-is still no path by which a panel can reach the network.
+Milestones and the typed against pasted figures are gone from the screens. What 1.x stored for them is still in the file.
 
 ## Commands
 
+All of them start with **Almanac:** in the command palette.
+
 | Command | What it does |
-|---|---|
-| `Almanac: Open dashboard` | Heatmap, languages, repositories, punchcard, milestones |
-| `Almanac: Open report` | Time per client per day, with optional rounding |
-| `Almanac: Why am I idle right now?` | Explains the clock's current state |
-| `Almanac: Show the introduction` | Reopens the walkthrough |
-| `Almanac: Pause tracking` / `Resume tracking` | Stops and starts recording |
-| `Almanac: Set the client for this repository` | Maps a repository to a client |
-| `Almanac: Export report as CSV` | Writes the report as CSV |
-| `Almanac: Export my data to JSON` | Writes the whole database |
-| `Almanac: Delete all tracked data` | Deletes everything |
+| --- | --- |
+| Show today in the sidebar | Today, this window, goals and a range |
+| Open dashboard | The dashboard |
+| Review this week | The dashboard, at the review |
+| Open client report | The client report |
+| Add or remove time by hand | The dashboard, at the corrections |
+| Set goals and days off | Asks for a daily goal, a weekly goal and weekdays off |
+| Mark today as a day off, or not | One date off, such as a holiday |
+| Set the client for this repository | Who a repository is billed to |
+| Set an hourly rate for a client | Used by the report |
+| Export report as CSV, Save report to print | The report as a file |
+| Export my data to JSON, Import data from an export | Everything stored, out and in |
+| Why am I idle right now? | Why the clock runs or does not |
+| Pause tracking, Resume tracking | Stops and starts recording |
+| Choose how several windows count | Divide time by focus, or count each window |
+| Show the introduction | The walkthrough |
+| Delete all tracked data | Deletes everything, after asking |
 
 ## Settings
 
-The defaults are meant to be right without being touched.
-
-| Setting | Default | Meaning |
-|---|---|---|
+| Setting | Default | What it does |
+| --- | --- | --- |
 | `almanac.enabled` | `true` | Track at all |
-| `almanac.idleMinutes` | `15` | How long the clock runs after the last signal |
-| `almanac.countTerminal` | `true` | Count terminal work, including output arriving |
-| `almanac.countDebug` | `true` | Count debug stepping |
+| `almanac.idleMinutes` | `15` | Minutes the clock runs after you last did something |
+| `almanac.countTerminal` | `true` | Count the terminal, and output from running commands |
+| `almanac.countDebug` | `true` | Count stepping through a debug session |
 | `almanac.trackProjects` | `true` | Record repository and folder names |
-| `almanac.trackGitCommits` | `true` | Count commits you authored |
-| `almanac.statusBar.enabled` | `true` | Show the status bar item |
-| `almanac.streak.minMinutes` | `5` | Minutes a day needs to count towards a streak |
-| `almanac.retentionDays` | `730` | How much history to keep |
-| `almanac.clients` | `{}` | Maps repositories to client names for the report |
-| `almanac.report.rounding` | `none` | Rounding per client per day in reports |
+| `almanac.concurrentProjects` | `false` | Count each repository in its own window |
+| `almanac.trackGitCommits` | `true` | Count the commits you authored |
+| `almanac.statusBar.enabled` | `true` | Show today's time in the status bar |
+| `almanac.goals.dailyHours` | `0` | Hours for a working day, 0 for no goal |
+| `almanac.goals.weeklyHours` | `0` | Hours from Monday to Sunday, 0 for no goal |
+| `almanac.goals.daysOff` | `[]` | Weekdays off |
+| `almanac.goals.datesOff` | `[]` | Single dates off |
+| `almanac.streak.minMinutes` | `5` | Minutes that a day needs for the streak |
+| `almanac.clients` | `{}` | The client of each repository |
+| `almanac.report.rates` | `{}` | The hourly rate of each client |
+| `almanac.report.currency` | `USD` | The currency of the rates |
+| `almanac.report.rounding` | `none` | Round each client's day up to 15 minutes, 30 minutes or an hour |
+| `almanac.retentionDays` | `730` | Days of history to keep |
 
-## Honesty, stated plainly
+## What it cannot know
 
-Some things are genuinely not knowable from an extension, and Almanac says so
-rather than guessing:
-
-- **Authorship of a block of text.** A paste, a formatter, a refactor and a
-  coding agent are the same API event. The dashboard splits typed from block and
-  refuses to attribute a block to anyone.
-- **A debugger that stopped on its own.** A crash loop under `restart` lands on
-  a new stack frame exactly as your step does. Hence `almanac.countDebug`.
-- **Whether you were reading or staring into space.** A focused window with
-  output arriving counts. Fifteen minutes of complete silence does not.
+- **Who wrote something.** A paste, a formatter and an agent look the same to an extension. Edits are counted and credited to no one.
+- **Whether you were reading or daydreaming.** Fifteen quiet minutes with the window in front count. After that they do not.
+- **What you do inside a web page in VS Code**, such as the Simple Browser or these screens. VS Code does not pass that on, so it does not keep the clock running.
+- **The first two minutes in a terminal of a new window.** VS Code marks every new window as used, whether it is or not, so that mark is not believed right away. A key or a click in an editor is.
 
 ## Requirements
 
-VS Code 1.94 or later. Terminal shell integration must be enabled, which it is
-by default, for command and output signals to be seen.
+VS Code 1.94 or later. Output from commands is noticed when terminal shell integration is on, which it is by default.
 
-## License
+## Licence
 
-MIT.
+[MIT](LICENSE). The Geist fonts ship with their own [licence](media/fonts/LICENSE).

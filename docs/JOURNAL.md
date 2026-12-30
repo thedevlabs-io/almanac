@@ -2,57 +2,89 @@
 
 ## Knowledge
 
-- `src/core/presence.ts` is the only definition of a tracked minute. Focused
-  window plus any observable signal inside the idle window. Every signal kind is
-  equal on purpose; see the log entry below for why a hierarchy is a bug.
-- `vscode.window.state.active` is VS Code's own "has this window been interacted
-  with recently" flag. It is the only way an extension can observe a keystroke
-  in the integrated terminal or the settings editor. It is polled once per tick
-  in `tracking/signals.ts:sample`, not subscribed to, because between
-  transitions no event fires. Three facts about it, read from the VS Code
+What the code cannot show by itself.
+
+- `window.state.active` is VS Code's own "this window was used recently", and
+  the only sign of a key pressed in the terminal or the settings editor. It is
+  looked at on every tick, because it only reports its changes. From VS Code's
   source (`domActivityTracker.ts`, `userActivityService.ts`,
-  `webviewElement.ts`): it counts only `keydown`, `mousedown` and `touchstart`
-  on the window's document; it starts true and drops 70 to 100 seconds after
-  the last of those; and a webview's input is re-dispatched on `window`, not
-  `document`, so the Simple Browser and the dashboard never reach it. The first
-  is why `signals.ts` arms the flag before trusting it. A long `withProgress`
-  task also extends it (`extendOnly`, so it cannot open a window), which is a
-  known way an agent's progress notification can hold the clock.
-- Several VS Code windows are several extension hosts writing one
-  `activity.json`. `storage/store.ts` holds only this window's unwritten delta
-  and merges it onto the file under `activity.json.lock` at write time; what it
-  shows is disk plus delta. `core/record.ts:mergeDay` is the merge rule, and it
-  works because every field is an additive counter. `commits` is read whole
-  from git by each window and merges by max.
-- A session is a credited tick more than `SESSION_GAP_MS` after the last one,
-  not every reopening of the clock. Sessions and distinct files are counted per
-  window and summed by the merge, so a file open in two windows counts twice
-  and a long stint in each window is a session in each. Day seconds cannot be
-  double counted, because only the focused window credits them. Repository
-  seconds can, by choice: `almanac.concurrentProjects` lets an unfocused window
-  credit its repository through `store.addProjectTime`, which touches nothing
-  but `projects`, so `activeSeconds` stays the focused window's alone and the
-  repository rows may exceed it.
-- `TerminalShellExecution.read()` is subscribed to purely so that the arrival of
-  output acts as a signal during a long command. The chunks are discarded
-  unread. Do not start inspecting them; that would put shell output inside the
-  extension's reach for no gain.
-- `src/core/project.ts` is pure path arithmetic. The filesystem probe that finds
-  the `.git` entry lives in `src/tracking/projects.ts` and is injected, which is
-  what makes repository attribution testable without a real repository.
-- `.git` is a directory in a clone and a *file* in a worktree or submodule, so
-  `tracking/projects.ts` checks existence rather than type.
-- `ProjectResolver.resolve` returns undefined the first time it sees a folder,
-  because the tick path cannot await. `warm()` is called during activation so in
-  practice the first tick already has an answer.
-- Schema version 2 stores `projects` as repository to `{seconds, folders}`.
-  Version 1 stored a flat folder-name map with no repository information, and
-  that information was never captured, so it cannot be recovered by migration.
-- `storage/store.ts` writes to a temp file and renames, because rename is
-  atomic. An unreadable file is renamed to `activity.json.corrupt` rather than
-  overwritten, so a parse bug can never destroy history.
+  `webviewElement.ts`): it counts `keydown`, `mousedown` and `touchstart` on the
+  window's document; it starts true and drops 70 to 100 seconds after the last
+  of those; and what happens inside a webview never reaches it. A long
+  `withProgress` task also extends it, and cannot open a window. That is a known
+  way for an agent's progress message to hold the clock.
+- `TerminalShellExecution.read()` is followed only to know that output arrived.
+  The text is dropped unread. Do not start looking at it.
+- `.git` is a folder in a clone and a file in a worktree or a submodule, so only
+  its presence is checked.
+- Sessions and distinct files are counted per window and added up, so a file
+  open in two windows counts twice. The seconds of a day cannot be counted
+  twice, because only the window with focus credits them.
+- 1.x reads a `version` above 2 as a damaged file, moves it aside and starts
+  from nothing. It also rebuilds each day from the fields it knows. Both decide
+  where 2.0 may store something new.
+- 1.x takes the lock 8 times with 25 ms between, and thinks a lock older than 10
+  seconds is dead. While both versions are in use, those limits cannot change.
+- An exported file is somebody else's input. Its names can be `__proto__`, its
+  folders absolute paths, and its days longer than a day.
+- The orange of the design is just under AA as text on the light side panel
+  (4.49 to 1), so the sidebar's headings are muted.
 
 ## Log
+
+### 2026-12-30 (rewrite, 2.0.0)
+
+- `src/**`, `media/**`, `test/**`, `scripts/**` - written again from the start.
+  What 1.x had learned the hard way was kept as tests first: terminal work, a
+  sleeping computer, several windows, a restored window. `#breaking`
+- `src/core/extras.ts`, `src/storage/store.ts` - corrections and imports have a
+  file of their own, `almanac-2.json`. A version 3 of `activity.json` would have
+  been simpler, and the first 1.x window still open would have set the whole
+  history aside. `test/fixtures/store-1.5.1.cjs` is the store that shipped, and
+  a test runs it beside the new one on one folder. `#decision` `#storage`
+- `src/core/transfer.ts` - a merge is never a sum. Each computer has a random
+  id, days are kept under the id they came with, and a second file from the same
+  one is laid over the first with the larger reading. A 1.x export has no id, so
+  it is recognised by its days: nearly all of its time must be on days that are
+  here in full, hour by hour. The first version compared only totals, and the
+  second one also compared days between files that had ids. Both took a second
+  computer used in the same hour for this one, and lost its time. Now ids decide
+  where there are any. A computer that was set up from a copy of another shares
+  its first days with it: those count once, up to the day the two went apart,
+  and all after it is added. That day is stored with the source, because the
+  shared days are deleted one day. A test sends files between three computers at
+  random. `#decision` `#import`
+- `src/storage/store.ts` - replacing and deleting change two files, and a crash
+  between the two could have counted a history twice. The change is written down
+  first and finished by whoever looks next. All of it is on the disk before
+  anything is renamed, so a full disk changes nothing. `#storage`
+- `src/core/report.ts` - a client's amount is its whole time at its rate,
+  rounded once. The sum of rounded days was a few cents off what the client
+  works out, and an invoice has to survive that. The days say when they do not
+  add up, and the CSV places its cents, since a spreadsheet will add them.
+  `#decision`
+- `src/tracking/signals.ts` - the window is asked something on every tick, and
+  one that did not answer has no focus. The extension host of a browser tab or a
+  remote window lives on after the connection is gone and keeps the last state
+  it was told, so it counted for hours. The older rules did not catch it: it is
+  the flag that says "in use" which froze. The smoke test cuts a window off.
+  `#tracking` `#decision`
+- `src/core/range.ts` - ranges are back. 1.3.0 removed them because "average
+  day" changed its meaning in silence. A range cannot be made without its label
+  now, and every screen prints it. `#decision`
+- `src/core/corrections.ts` - a correction never edits a tracked figure and does
+  not count for a streak, a calendar square or an hour, since it does not know
+  which hour it was. Goals and reports count it and show it apart. `#decision`
+- `src/ui/**`, `media/panel.css` - the panels follow The Dev Labs design in
+  place of the editor's theme, which the maintainer decided. High contrast keeps
+  the editor's colours. The submodule, its generated file and the mockups are
+  gone: `scripts/preview.ts` draws the real screens. `#decision` `#ui`
+- `media/panel.js` - a screen is loaded once and then only its content changes,
+  so the clock can redraw it while somebody types in a form. `#ui`
+- Removed milestones, and typed against pasted text. The stored values are kept.
+  `#decision`
+- `package.json` - development tools moved to versions without known problems,
+  with one override for the minimatch under vsce. `npm audit` finds nothing.
 
 ### 2026-09-08 (concurrent repository time, 1.5.0)
 
@@ -232,7 +264,7 @@ Review findings fixed before the commit:
   VS Code's generic webview glyph while the dashboard showed the Almanac mark.
   Same one-liner the dashboard already had. #fix
 - `docs/mockups/` - five standalone HTML samples of a redesigned dashboard and
-  report, on fake data covering every tracked figure, for Akhshy to pick from
+  report, on fake data covering every tracked figure, for the maintainer to pick from
   before any panel code changes. Browser-only review artefacts, not shipped.
   A sixth, `6-hybrid.html`, followed his review: Console's density with Focus's
   tabs, plus a stat strip that survives tab switches so navigation never hides
@@ -281,8 +313,7 @@ Review findings fixed before the commit:
 
 ### 2026-08-20 (design system)
 
-- `design-system/` - added as a git submodule, matching how the website,
-  learning portal and community apps consume it. Vendoring a copy would have
+- `design-system/` - added as a git submodule. Vendoring a copy would have
   been simpler and would have guaranteed drift; the submodule means a brand
   change is a bump plus `npm run tokens`, and any divergence shows as a diff in
   the generated file. `#decision`

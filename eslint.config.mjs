@@ -1,38 +1,29 @@
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
+const browser = ["window", "document", "CSS", "FormData", "acquireVsCodeApi"];
+
 export default tseslint.config(
-  // design-system is a submodule with its own repo, conventions and lint setup.
-  // docs/mockups is throwaway browser HTML for design review, not shipped code.
-  {
-    ignores: [
-      "dist/**",
-      "out/**",
-      "node_modules/**",
-      "media/**",
-      "design-system/**",
-      "docs/mockups/**"
-    ]
-  },
+  // The fixture is released 1.x code, kept exactly as it was built.
+  { ignores: ["dist/**", "node_modules/**", "test/fixtures/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    // The smoke harness is a plain Node script, not extension code: it needs
-    // Node globals and it reports its results by printing them.
     files: ["scripts/**/*.mjs"],
-    languageOptions: {
-      globals: { console: "readonly", process: "readonly", setTimeout: "readonly" }
-    },
-    rules: { "no-console": "off", curly: "off" }
+    languageOptions: { globals: { console: "readonly", process: "readonly", setTimeout: "readonly", URL: "readonly", Buffer: "readonly", WebSocket: "readonly" } },
   },
   {
-    files: ["src/**/*.ts", "test/**/*.ts"],
+    files: ["media/**/*.js"],
+    languageOptions: { sourceType: "script", globals: Object.fromEntries(browser.map((name) => [name, "readonly"])) },
+  },
+  {
+    files: ["**/*.ts"],
     rules: {
-      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_" }],
+      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
       "@typescript-eslint/consistent-type-imports": ["error", { prefer: "type-imports" }],
       eqeqeq: ["error", "always"],
-      "no-console": ["error", { allow: ["error"] }],
-      curly: "error"
-    }
-  }
+      curly: "error",
+    },
+  },
+  { files: ["src/**/*.ts"], rules: { "no-console": ["error", { allow: ["error"] }] } }
 );

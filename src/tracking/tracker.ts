@@ -1,111 +1,87 @@
 import * as vscode from "vscode";
 import { keyOf } from "../core/day";
-import {
-  creditFor,
-  explain,
-  projectCreditFor,
-  startsSession,
-  TICK_MS,
-  type Explanation,
-} from "../core/presence";
+import { creditFor, explain, projectCreditFor, startsSession, TICK_MS, type Explanation } from "../core/presence";
+import type { ProjectRef } from "../core/project";
 import type { Store } from "../storage/store";
 import { commitsByDay } from "./git";
-import { ProjectResolver } from "./projects";
+import { Projects } from "./projects";
 import type { SettingsCache } from "./settings";
-import { InputSignals } from "./signals";
+import { Signals } from "./signals";
 
-/** How often commit counts are refreshed. Reading git logs is not free. */
+/** Reading a Git log is not free. */
 const COMMIT_POLL_MS = 5 * 60 * 1000;
 
 /**
- * Schemes whose documents are yours. The output panel and a git diff are text
- * editors too, and without this the language table fills with `log` for time
- * spent reading build output.
+ * Documents that are yours. The output panel and a diff's old side are text
+ * editors too, and would fill the languages with `log`.
  */
 const OWN_SCHEMES = new Set(["file", "untitled", "vscode-notebook-cell"]);
 
-function currentLanguage(): string | undefined {
-  const document = vscode.window.activeTextEditor?.document;
-  return document && OWN_SCHEMES.has(document.uri.scheme) ? document.languageId : undefined;
-}
-
+/** Runs the clock, and writes down what it credits. */
 export class Tracker {
-  private readonly signals: InputSignals;
-  private readonly projects = new ProjectResolver();
+  readonly projects = new Projects();
+  private readonly signals: Signals;
   private lastTick = Date.now();
-  /** Epoch ms of the last tick that credited time. Zero until one has. */
+  /** When time was last credited. Zero until it has been. */
   private lastCredited = 0;
-  private timer: ReturnType<typeof setInterval> | undefined;
-  private commitTimer: ReturnType<typeof setInterval> | undefined;
-  private readonly seenToday = new Set<string>();
-  private seenDate = keyOf(new Date());
+  /** Files seen today, in memory only, so that a count can be kept and nothing else. */
+  private readonly filesToday = new Set<string>();
+  private filesDate = "";
+  private readonly timers: ReturnType<typeof setInterval>[] = [];
   private readonly subscriptions: vscode.Disposable[] = [];
-  private readonly changed = new vscode.EventEmitter<void>();
-
-  /** Fires when today's totals moved, so the status bar can refresh itself. */
-  readonly onDidChange = this.changed.event;
+  private readonly ticked = new vscode.EventEmitter<void>();
+  /** Fires on every tick, credited or not, since the reason for the clock's state changes too. */
+  readonly onDidTick = this.ticked.event;
 
   constructor(
     private readonly store: Store,
     private readonly settings: SettingsCache
   ) {
-    this.signals = new InputSignals(settings);
+    this.signals = new Signals(settings);
   }
 
   async start(): Promise<void> {
-    this.signals.watch();
-    await this.projects.warm();
-
+    await this.projects.lookUp();
     this.subscriptions.push(
-      // Every edit is counted, whoever made it: a keystroke, a paste, a
-      // refactor, an agent. Volume is measurable and honest; authorship is not,
-      // so composition.ts splits it by how the text arrived and stops there.
-      vscode.workspace.onDidChangeTextDocument((event) => {
-        if (
-          !this.settings.current.enabled ||
-          event.contentChanges.length === 0 ||
-          event.document.uri.scheme !== "file"
-        ) {
-          return;
+      // Every change counts, whoever made it. How much was written can be measured, and by whom cannot.
+      vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
+        if (contentChanges.length > 0 && this.isOwnFile(document)) {
+          this.store.count(keyOf(new Date()), "edits");
+          this.noteFile(document);
         }
-        const date = keyOf(new Date());
-        this.store.count(date, "edits");
-        for (const change of event.contentChanges) {
-          this.store.addChange(date, {
-            inserted: change.text.length,
-            removed: change.rangeLength,
-            multiline: change.text.includes("\n"),
-          });
-        }
-        this.noteFile(event.document);
       }),
       vscode.workspace.onDidSaveTextDocument((document) => {
-        if (this.settings.current.enabled && document.uri.scheme === "file") {
+        if (this.isOwnFile(document)) {
           this.store.count(keyOf(new Date()), "saves");
         }
       }),
       vscode.window.onDidChangeActiveTextEditor((editor) => {
-        if (this.settings.current.enabled && editor) {
+        if (editor && this.isOwnFile(editor.document)) {
           this.noteFile(editor.document);
         }
       })
     );
-
-    this.timer = setInterval(() => this.tick(), TICK_MS);
-    void this.refreshCommits();
-    this.commitTimer = setInterval(() => void this.refreshCommits(), COMMIT_POLL_MS);
+    this.lastTick = Date.now();
+    this.timers.push(
+      setInterval(() => this.tick(), TICK_MS),
+      setInterval(() => void this.countCommits(), COMMIT_POLL_MS)
+    );
+    void this.countCommits();
   }
 
-  /** Counts distinct files per day without keeping anything identifying. */
+  private isOwnFile(document: vscode.TextDocument): boolean {
+    return this.settings.current.enabled && document.uri.scheme === "file";
+  }
+
   private noteFile(document: vscode.TextDocument): void {
     const date = keyOf(new Date());
-    if (date !== this.seenDate) {
-      this.seenToday.clear();
-      this.seenDate = date;
+    if (date !== this.filesDate) {
+      this.filesToday.clear();
+      this.filesDate = date;
     }
     const key = document.uri.toString();
-    if (!this.seenToday.has(key)) {
-      this.seenToday.add(key);
+    if (!this.filesToday.has(key)) {
+      this.filesToday.add(key);
       this.store.count(date, "files");
     }
   }
@@ -113,88 +89,80 @@ export class Tracker {
   private tick(): void {
     const moment = new Date();
     const now = moment.getTime();
-    const { enabled, idleMs, trackProjects, concurrentProjects } = this.settings.current;
-
-    if (!enabled) {
-      this.lastTick = now;
-      return;
-    }
-
-    // Polled rather than purely event-driven, because this is what sees a
-    // keystroke in a terminal.
-    this.signals.sample();
-    const state = this.signals.presence;
-    const seconds = creditFor(state, now, this.lastTick, idleMs);
-    const projectSeconds =
-      trackProjects && concurrentProjects ? projectCreditFor(state, now, this.lastTick, idleMs) : 0;
+    const lastTick = this.lastTick;
     this.lastTick = now;
-    const date = keyOf(moment);
-    const project = trackProjects ? this.projects.current() : undefined;
+    if (this.settings.current.enabled) {
+      this.signals.sample();
+      this.credit(moment, lastTick);
+    }
+    this.ticked.fire();
+  }
 
-    if (seconds <= 0) {
-      // Not focused, or nothing happening. Under concurrentProjects the
-      // repository alone keeps counting: no session, no hour, no language,
-      // nothing that would make the day itself longer.
-      if (projectSeconds > 0 && project) {
-        this.store.addProjectTime(date, { repo: project.repo, folder: project.folder }, projectSeconds);
-        this.changed.fire();
+  private credit(moment: Date, lastTick: number): void {
+    const { idleMs, concurrentProjects } = this.settings.current;
+    const now = moment.getTime();
+    const date = keyOf(moment);
+    const state = this.signals.presence;
+    const project = this.project();
+    const seconds = creditFor(state, now, lastTick, idleMs);
+    if (seconds === 0) {
+      // The repository of a window you left may go on, and the day may not: no
+      // session, no hour and no language, or the day would get longer.
+      if (concurrentProjects && project) {
+        const alone = projectCreditFor(state, now, lastTick, idleMs);
+        if (alone > 0) {
+          this.store.addProjectTime(date, project, alone);
+        }
       }
       return;
     }
-
     if (startsSession(this.lastCredited, now)) {
       this.store.count(date, "sessions");
     }
     this.lastCredited = now;
     const language = currentLanguage();
-    // The whole interval lands on the day and hour read at the end of the
-    // tick. Across midnight that misfiles at most one tick, fifteen seconds,
-    // which is not worth splitting an interval to avoid.
+    // The whole interval goes to the day and hour it ended in. At midnight that
+    // puts 15 seconds at most on the wrong day.
     this.store.addTick(date, {
       seconds,
       hour: moment.getHours(),
       ...(language ? { language } : {}),
-      ...(project ? { project: { repo: project.repo, folder: project.folder } } : {}),
+      ...(project ? { project } : {}),
       ...(state.lastKind ? { kind: state.lastKind } : {}),
     });
-    this.changed.fire();
   }
 
-  private async refreshCommits(): Promise<void> {
-    if (!this.settings.current.enabled || !this.settings.current.trackGitCommits) {
-      return;
-    }
-    const counts = await commitsByDay();
-    for (const [date, commits] of Object.entries(counts)) {
-      this.store.setCommits(date, commits);
-    }
-    this.changed.fire();
+  /** Where the work in front of you goes. Undefined with no folder open, or with project tracking off. */
+  project(): ProjectRef | undefined {
+    return this.settings.current.trackProjects ? this.projects.current() : undefined;
   }
 
-  /** Why the clock is or is not running right now, in a sentence. */
+  private async countCommits(): Promise<void> {
+    if (this.settings.current.enabled && this.settings.current.trackGitCommits) {
+      for (const [date, commits] of Object.entries(await commitsByDay())) {
+        this.store.setCommits(date, commits);
+      }
+    }
+  }
+
   status(): Explanation {
-    return explain(
-      this.signals.presence,
-      Date.now(),
-      this.settings.current.idleMs,
-      this.settings.current.enabled,
-      this.settings.current.trackProjects && this.settings.current.concurrentProjects
-    );
+    const { idleMs, enabled, trackProjects, concurrentProjects } = this.settings.current;
+    return explain(this.signals.presence, Date.now(), {
+      idleMs,
+      enabled,
+      concurrentProjects: trackProjects && concurrentProjects,
+    });
   }
 
-  async dispose(): Promise<void> {
-    if (this.timer) {
-      clearInterval(this.timer);
+  dispose(): void {
+    this.timers.forEach(clearInterval);
+    for (const item of [...this.subscriptions, this.signals, this.projects, this.ticked]) {
+      item.dispose();
     }
-    if (this.commitTimer) {
-      clearInterval(this.commitTimer);
-    }
-    for (const subscription of this.subscriptions) {
-      subscription.dispose();
-    }
-    this.signals.dispose();
-    this.projects.dispose();
-    this.changed.dispose();
-    await this.store.flush();
   }
+}
+
+function currentLanguage(): string | undefined {
+  const document = vscode.window.activeTextEditor?.document;
+  return document && OWN_SCHEMES.has(document.uri.scheme) ? document.languageId : undefined;
 }

@@ -1,431 +1,542 @@
-import * as fs from "fs/promises";
-import * as path from "path";
-import type { Change } from "../core/composition";
+import { randomUUID } from "node:crypto";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import { keyOf, shift, type DayKey } from "../core/day";
-import { migrate } from "../core/migrate";
 import {
-  addChange,
-  addProjectSeconds,
+  dropExtrasBefore,
+  emptyExtras,
+  readExtras,
+  trackedDays,
+  type Correction,
+  type Extras,
+} from "../core/extras";
+import type { ProjectRef } from "../core/project";
+import { emptyDatabase, readDatabase, readDays, type Database } from "../core/read";
+import {
+  addDays,
+  applyProjectTime,
   applyTick,
-  bump,
   dayIn,
-  mergeDays,
-  prune,
-  setCommits,
+  dropBefore,
+  missingFrom,
   type Counter,
+  type DayRecord,
+  type Days,
+  type Tick,
 } from "../core/record";
-import { emptyDatabase, type Database, type DayRecord, type Tick } from "../core/types";
+import {
+  applyImport,
+  exportOf,
+  previewImport,
+  type ExportFile,
+  type ImportMode,
+  type ImportPreview,
+  type State,
+} from "../core/transfer";
+import { isCode, prepare, setAside, stampOf, timeStamp, withLock, writeWhole, type Held, type Prepared } from "./files";
 
-const FILE_NAME = "activity.json";
+/** Tracked days, in the format 1.x reads and writes too. */
+const ACTIVITY = "activity.json";
+/** Imports and corrections, which 1.x knows nothing about. */
+const EXTRAS = "almanac-2.json";
+/** What `activity.json` was before 2.0 first wrote to it. */
+const UPGRADE_COPY = "activity.before-2.0.json";
+const IMPORT_COPY = "before-import-";
+/** A change to both files, written down before either, so that it can be finished after a crash. */
+const PENDING = "almanac-2.pending.json";
 
 /**
- * Ticks land every fifteen seconds and edits land per keystroke, so writing on
- * every mutation would mean thousands of writes an hour. Two seconds of delay
- * costs at most two seconds of data on a hard kill, and `flush` on deactivate
- * covers the ordinary exit.
+ * Edits arrive per keystroke, so writes wait for each other. A hard kill can
+ * cost two seconds of data, and an ordinary exit flushes.
  */
 const WRITE_DELAY_MS = 2000;
+/** Somebody is waiting for these writes, so they try for the lock for about two seconds. */
+const PATIENT_ATTEMPTS = 80;
 
-/** Used when the configured retention is missing or not a usable number. */
-const DEFAULT_RETENTION_DAYS = 730;
+/** The stamp of a file that was written and then could not be looked at. */
+const UNKNOWN = "unknown";
+
+interface Loaded<T> {
+  value: T;
+  text: string;
+  stamp: string;
+}
+
+interface Pending {
+  before: Days;
+  days: Days;
+  extras: Extras;
+}
+
+/** Everything Almanac may leave beside its two files: copies, files it could not read, and what a crash left. */
+const COPIES = new RegExp(
+  "^(" +
+    "activity\\.before-2\\.0\\.json(\\..+\\.tmp)?|" +
+    `${IMPORT_COPY}.+\\.json(\\..+\\.tmp)?|` +
+    "(activity|almanac-2|almanac-2\\.pending)\\.json\\..+\\.(corrupt|tmp)|" +
+    // Left by a crash of 1.3 or older.
+    "activity\\.json\\.tmp|" +
+    "activity\\.json\\.lock\\..+\\.stale" +
+    ")$"
+);
+
+function orBusy(done: boolean): void {
+  if (!done) {
+    throw new Error("Another VS Code window is saving. Try again.");
+  }
+}
+
+const sameDays = (a: Days, b: Days): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** This computer's id, from the start of a file that is broken further on. With a new one, its own exports would look foreign. */
+function idIn(text: string): string | undefined {
+  return /^\s*\{\s*"version"\s*:\s*\d+\s*,\s*"id"\s*:\s*"([a-z0-9-]{8,64})"/.exec(text)?.[1];
+}
+
+const absent = <T>(value: T): Loaded<T> => ({ value, text: "", stamp: "" });
 
 /**
- * How long a write may hold the lock before another window treats it as
- * abandoned. A read, merge and rename take milliseconds; a lock this old was
- * left by a window that died between creating it and removing it.
- */
-const LOCK_STALE_MS = 10 * 1000;
-const LOCK_ATTEMPTS = 8;
-const LOCK_RETRY_MS = 25;
-
-type Listener = () => void;
-
-/**
- * One file, shared by every VS Code window on the machine.
+ * Two files, shared by every VS Code window on the computer.
  *
- * Each window runs its own extension host, so each has its own `Store`. The
- * first version of this class loaded the file once and wrote its whole memory
- * back on every change, which with two windows open meant each write erased
- * the other window's day. Now a window keeps only its own unwritten
- * contribution, the `delta`, and at write time re-reads the file, folds the
- * delta onto it under a lock, and adopts the result. What it shows is always
- * disk plus its own delta, so two windows converge on the same numbers.
+ * Every window runs its own copy of this. A window holds only what it has not
+ * written yet, the delta. To write, it takes the lock, reads the file again and
+ * adds the delta to what is there now, so no window can write over another's
+ * minutes. What it shows is the files plus its own delta.
  */
 export class Store {
-  private base: Database = emptyDatabase();
-  private baseStamp = "";
-  private baseText = "";
-  /** What the last `read` saw, kept so a sync that writes nothing can still adopt it. */
-  private diskText = "";
-  private diskStamp = "";
-  /** This window's contribution since the last successful write. */
-  private delta: Record<DayKey, DayRecord> = {};
-  /** The contribution a write in progress has taken, still shown until it lands. */
-  private inFlight: Record<DayKey, DayRecord> = {};
-  private view: Database | undefined;
-  private loaded = false;
+  private activity: Loaded<Database> = absent(emptyDatabase());
+  private extras: Loaded<Extras> = absent(emptyExtras(randomUUID()));
+  private delta: Days = {};
+  /** A delta being written. Still shown, until the file has it. */
+  private inFlight: Days = {};
+  private tracked: Days | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  /** Serialises syncs, so two can never interleave on the same file. */
-  private syncing: Promise<void> = Promise.resolve();
-  private movedUnderneath = false;
-  private readonly listeners = new Set<Listener>();
+  /** One sync at a time, in the order they were asked for. */
+  private queue: Promise<unknown> = Promise.resolve();
+  private movedByOthers = false;
+  private readonly listeners = new Set<() => void>();
 
   constructor(
     private readonly directory: string,
-    private readonly retentionDays: () => number
+    private readonly retentionDays: () => number,
+    private readonly now: () => Date = () => new Date()
   ) {}
 
-  private get file(): string {
-    return path.join(this.directory, FILE_NAME);
+  private at(name: string): string {
+    return path.join(this.directory, name);
   }
 
-  private get lockFile(): string {
-    return `${this.file}.lock`;
+  /** The oldest day that is kept. Settings are cleaned before they get here. */
+  get oldest(): DayKey {
+    return shift(keyOf(this.now()), -this.retentionDays());
   }
 
-  /**
-   * Fires when a sync found the file changed by another window. The dashboard
-   * and the status bar re-render on it, so a second window's minutes appear
-   * without waiting for this one to write.
-   */
-  onDidChange(listener: Listener): { dispose(): void } {
-    this.listeners.add(listener);
-    return { dispose: () => this.listeners.delete(listener) };
+  /** Every tracked day: the files, the imports and what this window has not written yet. */
+  get days(): Days {
+    this.tracked ??= trackedDays(this.ownDays, this.extras.value);
+    return this.tracked;
   }
 
-  async load(): Promise<void> {
-    if (this.loaded) {
-      return;
-    }
-    this.loaded = true;
-    await this.sync();
+  private get ownDays(): Days {
+    return addDays(addDays(this.activity.value.days, this.inFlight), this.delta);
   }
 
-  /**
-   * VS Code does not coerce a settings value that violates the contributed
-   * schema, so `retentionDays` can arrive as a string or NaN. Left unguarded
-   * that produces an invalid date, a `"NaN-NaN-NaN"` key, and a prune that
-   * deletes every day the user has.
-   */
-  private get retention(): number {
-    const configured = this.retentionDays();
-    return Number.isFinite(configured) && configured >= 1 ? Math.floor(configured) : DEFAULT_RETENTION_DAYS;
-  }
-
-  private pruned(days: Record<DayKey, DayRecord>): Record<DayKey, DayRecord> {
-    return prune(days, shift(keyOf(new Date()), -this.retention));
-  }
-
-  /**
-   * Whether the file has ever moved under this window since it read or wrote
-   * it. In practice that is another VS Code window writing; a sync client or a
-   * hand edit would read the same way, and is close enough to warrant the same
-   * question.
-   */
-  get otherWindowSeen(): boolean {
-    return this.movedUnderneath;
-  }
-
-  get days(): Record<DayKey, DayRecord> {
-    return this.snapshot.days;
-  }
-
-  get snapshot(): Database {
-    if (!this.view) {
-      this.view = {
-        ...this.base,
-        days: mergeDays(mergeDays(this.base.days, this.inFlight), this.delta),
-      };
-    }
-    return this.view;
+  get corrections(): Correction[] {
+    return this.extras.value.corrections;
   }
 
   day(date: DayKey): DayRecord {
     return dayIn(this.days, date);
   }
 
-  private get dirty(): boolean {
-    return Object.keys(this.delta).length > 0;
+  /** Whether another window has written the file while this one was open. */
+  get otherWindowSeen(): boolean {
+    return this.movedByOthers;
   }
 
-  private update(date: DayKey, change: (record: DayRecord) => DayRecord): void {
-    this.delta = { ...this.delta, [date]: change(dayIn(this.delta, date)) };
-    this.view = undefined;
-    this.schedule();
+  /** Fires after the files changed, whichever window changed them. */
+  onDidChange(listener: () => void): { dispose(): void } {
+    this.listeners.add(listener);
+    return { dispose: () => this.listeners.delete(listener) };
   }
 
   addTick(date: DayKey, tick: Tick): void {
-    this.update(date, (record) => applyTick(record, tick));
+    this.record(date, (day) => applyTick(day, tick));
   }
 
-  addProjectTime(date: DayKey, project: NonNullable<Tick["project"]>, seconds: number): void {
-    this.update(date, (record) => addProjectSeconds(record, project, seconds));
+  addProjectTime(date: DayKey, project: ProjectRef, seconds: number): void {
+    this.record(date, (day) => applyProjectTime(day, project, seconds));
   }
 
-  count(date: DayKey, counter: Counter, by = 1): void {
-    this.update(date, (record) => bump(record, counter, by));
-  }
-
-  addChange(date: DayKey, change: Change): void {
-    this.update(date, (record) => addChange(record, change));
+  count(date: DayKey, counter: Counter): void {
+    this.record(date, (day) => ({ ...day, [counter]: day[counter] + 1 }));
   }
 
   /**
-   * Commits merge by max across windows, so a reading no larger than what is
-   * already shown would change nothing and is not written. That also means a
-   * count never goes down: a rebase that squashes today's commits keeps the
-   * higher figure until the day is pruned.
+   * A count read whole from Git, where the larger reading wins. One that is no
+   * larger changes nothing and is not written. After a rebase that squashes
+   * commits, the day keeps the higher count.
    */
   setCommits(date: DayKey, commits: number): void {
-    if ((this.day(date).commits ?? -1) >= commits) {
-      return;
+    if (commits > (this.day(date).commits ?? 0) && date >= this.oldest) {
+      this.record(date, (day) => ({ ...day, commits }));
     }
-    this.update(date, (record) => setCommits(record, commits));
   }
 
-  /**
-   * Deletes everything, including what other windows have written. A window
-   * that still holds an unwritten delta will add those few seconds back on its
-   * next write, which is honest: they happened.
-   */
-  async clear(): Promise<void> {
-    this.delta = {};
-    this.inFlight = {};
-    this.view = undefined;
-    await this.run(async () => {
-      const done = await this.withLock(async () => {
-        const empty = emptyDatabase();
-        const written = await this.persist(empty);
-        this.adopt(empty, written.text, written.stamp);
-      });
-      if (!done) {
-        throw new Error("Almanac could not delete activity.json: another window is writing it. Try again.");
-      }
-    });
+  private record(date: DayKey, change: (day: DayRecord) => DayRecord): void {
+    this.delta = { ...this.delta, [date]: change(dayIn(this.delta, date)) };
+    this.tracked = undefined;
+    this.timer ??= setTimeout(() => void this.flush(), WRITE_DELAY_MS);
   }
 
-  private schedule(): void {
-    if (this.timer) {
-      return;
-    }
-    this.timer = setTimeout(() => {
-      this.timer = undefined;
-      void this.flush();
-    }, WRITE_DELAY_MS);
-  }
-
-  /** Writes now if anything changed. Safe to call concurrently. */
-  async flush(): Promise<void> {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = undefined;
-    }
+  load(): Promise<void> {
     return this.sync();
   }
 
-  /**
-   * Brings this window up to date with the file, writing its delta if it has
-   * one. Cheap when nothing moved: a stat, and no read when the stamp matches.
-   */
-  async sync(): Promise<void> {
-    return this.run(() => this.reconcile());
+  flush(): Promise<void> {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    return this.sync();
   }
 
-  private run(step: () => Promise<void>): Promise<void> {
-    this.syncing = this.syncing.then(step, step);
-    return this.syncing;
-  }
-
-  private async reconcile(): Promise<void> {
-    const taken = this.delta;
-    this.delta = {};
-    this.inFlight = taken;
-    const writing = Object.keys(taken).length > 0;
-    try {
-      const done = await this.withLock(async () => {
-        const disk = await this.read();
-        const merged = this.pruned(writing ? mergeDays(disk.days, taken) : disk.days);
-        const next = { ...disk, days: merged };
-        if (writing || Object.keys(merged).length !== Object.keys(disk.days).length) {
-          const written = await this.persist(next);
-          this.adopt(next, written.text, written.stamp);
-        } else {
-          this.adopt(next, this.diskText, this.diskStamp);
+  /** Reads what other windows wrote, and writes this one's delta if there is any. */
+  sync(): Promise<void> {
+    return this.enqueue(async () => {
+      this.inFlight = this.delta;
+      this.delta = {};
+      const writing = Object.keys(this.inFlight).length > 0;
+      try {
+        const done = await this.locked(async (held) => {
+          await this.finishPending();
+          const disk = await this.readActivity();
+          const extras = await this.readExtras();
+          const days = dropBefore(addDays(disk.value.days, this.inFlight), this.oldest);
+          const pruned = Object.keys(days).length < Object.keys(disk.value.days).length;
+          await this.commit(disk, writing || pruned ? days : undefined, extras, undefined, held);
+        });
+        if (!done) {
+          console.error("[Almanac] another window is writing. This one tries again shortly.");
         }
-      });
-      if (!done) {
-        this.restore();
+      } catch (error) {
+        console.error("[Almanac] could not save activity data:", error);
       }
-    } catch (error) {
-      // Never thrown into the extension host, but the delta goes back so the
-      // next write carries it. A full disk during the final flush on deactivate
-      // would otherwise lose the whole session with nothing left to retry.
-      this.restore();
-      console.error("[Almanac] could not save activity data:", error);
+      this.putBack();
+    });
+  }
+
+  /** Whatever a failed write did not land goes back in front of what came after it. */
+  private putBack(): void {
+    if (Object.keys(this.inFlight).length > 0) {
+      this.delta = addDays(this.inFlight, this.delta);
+      this.inFlight = {};
+      this.tracked = undefined;
+      this.timer ??= setTimeout(() => void this.flush(), WRITE_DELAY_MS);
     }
   }
 
-  /**
-   * Puts a delta that failed to land back in front of anything added since.
-   * Only what is still in flight: a delta the rename already carried to disk
-   * has been moved into `base`, and replaying it would count it twice.
-   */
-  private restore(): void {
-    this.delta = mergeDays(this.inFlight, this.delta);
-    this.inFlight = {};
-    this.view = undefined;
-    if (this.dirty) {
-      this.schedule();
+  addCorrection(correction: Correction): Promise<void> {
+    return this.change(({ days, extras }) => ({
+      days,
+      extras: { ...extras, corrections: [...extras.corrections.filter(({ id }) => id !== correction.id), correction] },
+    }));
+  }
+
+  removeCorrection(id: string): Promise<void> {
+    return this.change(({ days, extras }) => ({
+      days,
+      extras: {
+        ...extras,
+        corrections: extras.corrections.filter((correction) => correction.id !== id),
+        deleted: [...new Set([...extras.deleted, id])].sort(),
+      },
+    }));
+  }
+
+  /** Everything stored, as one file. */
+  async export(): Promise<string> {
+    await this.flush();
+    if (this.extras.stamp === "") {
+      // The id in the export has to be the one this computer goes on with.
+      await this.change((state) => state);
     }
+    return exportOf({ days: this.ownDays, extras: this.extras.value });
+  }
+
+  async previewImport(file: ExportFile): Promise<ImportPreview> {
+    await this.flush();
+    return previewImport({ days: this.ownDays, extras: this.extras.value }, file, this.importOptions);
+  }
+
+  private get importOptions(): { oldest: DayKey; newId: () => string } {
+    return { oldest: this.oldest, newId: randomUUID };
+  }
+
+  /** Writes a backup first and returns where it is. Without one, nothing is imported. */
+  async import(file: ExportFile, mode: ImportMode): Promise<string> {
+    await this.flush();
+    const backup = this.at(`${IMPORT_COPY}${timeStamp(this.now())}.json`);
+    await this.change((state) => applyImport(state, file, mode, this.importOptions), backup);
+    return backup;
   }
 
   /**
-   * The file as it is now. Skips the parse when the stamp says nothing has
-   * moved since this window last read or wrote it, which is the common case
-   * with a single window open.
+   * Deletes everything, the copies made before an upgrade or an import included.
+   * Another window may still hold a few seconds it has not written. It adds
+   * those afterwards, and they did happen.
    */
-  private async read(): Promise<Database> {
-    let stamp = "";
+  async clear(): Promise<void> {
+    let dropped: Days = {};
     try {
-      const stat = await fs.stat(this.file);
-      stamp = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+      await this.change(() => {
+        dropped = this.delta;
+        this.delta = {};
+        return { days: {}, extras: emptyExtras(randomUUID()) };
+      });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      this.delta = addDays(dropped, this.delta);
+      throw error;
+    }
+    // With the lock held no other window is in the middle of a write, so every `.tmp` is left over from a crash.
+    await this.enqueue(() =>
+      this.locked(async () => {
+        for (const name of await fs.readdir(this.directory)) {
+          if (COPIES.test(name)) {
+            await fs.rm(this.at(name), { force: true });
+          }
+        }
+      }, PATIENT_ATTEMPTS)
+    ).then(orBusy);
+  }
+
+  /** Changes what is stored, because somebody asked for it. Throws when it did not work. */
+  private change(step: (state: State) => State, backup?: string): Promise<void> {
+    return this.enqueue(async () => {
+      const done = await this.locked(async (held) => {
+        await this.finishPending();
+        const disk = await this.readActivity();
+        const extras = await this.readExtras();
+        const before: State = { days: disk.value.days, extras: extras.value };
+        if (backup) {
+          await writeWhole(backup, exportOf(before));
+        }
+        const after = step(before);
+        await this.commit(disk, sameDays(after.days, before.days) ? undefined : after.days, extras, after.extras, held);
+      }, PATIENT_ATTEMPTS);
+      orBusy(done);
+    });
+  }
+
+  private enqueue<T>(step: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(step, step);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private locked(step: (held: Held) => Promise<void>, attempts?: number): Promise<boolean> {
+    return withLock(`${this.at(ACTIVITY)}.lock`, step, attempts);
+  }
+
+  private async readActivity(): Promise<Loaded<Database>> {
+    const seen = this.activity.stamp;
+    const disk = await this.read(ACTIVITY, this.activity, readDatabase, emptyDatabase);
+    if (seen !== "" && seen !== UNKNOWN && disk.stamp !== seen) {
+      this.movedByOthers = true;
+    }
+    return disk;
+  }
+
+  private readExtras(): Promise<Loaded<Extras>> {
+    return this.read(EXTRAS, this.extras, readExtras, (text) =>
+      // With no file yet, the id made at the start stays, or every read would change it.
+      text === "" && this.extras.stamp === "" ? this.extras.value : emptyExtras(idIn(text) ?? randomUUID())
+    );
+  }
+
+  /** The file as it is now. A stamp that did not move saves reading it. */
+  private async read<T>(
+    name: string,
+    known: Loaded<T>,
+    parse: (value: unknown) => T,
+    /** Given the text of a file that could not be read, or an empty one when there is no file. */
+    empty: (text: string) => T
+  ): Promise<Loaded<T>> {
+    const file = this.at(name);
+    const stamp = await stampOf(file);
+    if (stamp === "") {
+      return absent(empty(""));
+    }
+    if (stamp === known.stamp) {
+      return known;
+    }
+    const text = await fs.readFile(file, "utf8");
+    try {
+      return { value: parse(JSON.parse(text)), text, stamp };
+    } catch (error) {
+      // Kept under another name. If that fails too, this throws and nothing is written.
+      await setAside(file, error);
+      return absent(empty(text));
+    }
+  }
+
+  /**
+   * Finishes a change to both files that a crash cut in two. Called with the lock
+   * held, before anything is read, so no 2.0 window ever sees half of one.
+   *
+   * Such a change only ever takes days out of the activity file, by replacing or
+   * deleting. So doing it once more, when it was done already, changes nothing.
+   */
+  private async finishPending(): Promise<void> {
+    const text = await fs.readFile(this.at(PENDING), "utf8").catch((error: unknown) => {
+      if (isCode(error, "ENOENT")) {
+        return "";
+      }
+      throw error;
+    });
+    if (text === "") {
+      return;
+    }
+    let pending: Pending;
+    try {
+      const value = JSON.parse(text) as Record<keyof Pending, unknown>;
+      pending = { before: readDays(value.before), days: readDays(value.days), extras: readExtras(value.extras) };
+    } catch (error) {
+      await setAside(this.at(PENDING), error);
+      return;
+    }
+    const { value, stamp } = await this.readActivity();
+    const before = Object.entries(dropBefore(pending.before, this.oldest));
+    // A file that is gone or damaged was not reached either.
+    // With the old days still there, the activity file was not reached. A 1.x
+    // window may have added to it since, and that stays.
+    if (stamp === "" || before.every(([date, day]) => missingFrom(value.days[date], day) === undefined)) {
+      const since = Object.entries(value.days).flatMap(([date, day]) => {
+        const gap = missingFrom(pending.before[date], day);
+        return gap ? [[date, gap] as const] : [];
+      });
+      await writeWhole(this.at(EXTRAS), JSON.stringify(pending.extras));
+      await writeWhole(
+        this.at(ACTIVITY),
+        JSON.stringify({ ...value, days: addDays(pending.days, Object.fromEntries(since)) })
+      );
+    }
+    await fs.rm(this.at(PENDING), { force: true });
+  }
+
+  /**
+   * Writes what changed and takes over the result. Called with the lock held.
+   *
+   * `almanac-2.json` goes first. Its absence is what tells that 2.0 has never
+   * written here, so the copy of the 1.x file is made before either.
+   */
+  private async commit(
+    disk: Loaded<Database>,
+    days: Days | undefined,
+    extras: Loaded<Extras>,
+    changed: Extras | undefined,
+    held: Held
+  ): Promise<void> {
+    let nextExtras = extras;
+    let nextActivity = disk;
+    const kept = dropExtrasBefore(changed ?? extras.value, this.oldest);
+    const extrasText = JSON.stringify(kept);
+    const outdated = extras.stamp !== "" && extrasText !== JSON.stringify(extras.value);
+    if (days || changed || outdated) {
+      if (extras.stamp === "" && disk.stamp !== "") {
+        await this.copyBeforeUpgrade();
+      }
+      const value: Database = { ...disk.value, days: dropBefore(days ?? {}, this.oldest) };
+      const text = JSON.stringify(value);
+      const both = days !== undefined && changed !== undefined;
+      const pending: Pending | undefined = both ? { before: disk.value.days, days, extras: kept } : undefined;
+      // Everything is on the disk before anything is moved, so a full disk stops this while nothing has changed.
+      const ready: Prepared[] = [];
+      const write = async (name: string, content: string): Promise<Prepared> => {
+        const file = await prepare(this.at(name), content);
+        ready.push(file);
+        return file;
+      };
+      let extrasMoved = false;
+      try {
+        const note = pending && (await write(PENDING, JSON.stringify(pending)));
+        const extrasFile =
+          extras.stamp === "" || changed || outdated ? await write(EXTRAS, extrasText) : undefined;
+        const activityFile = days && (await write(ACTIVITY, text));
+        if (!(await held())) {
+          throw new Error("Another VS Code window took over the files. Try again.");
+        }
+        await note?.finish();
+        if (extrasFile) {
+          await extrasFile.finish();
+          extrasMoved = true;
+          nextExtras = { value: kept, text: extrasText, stamp: await this.stampAfterWrite(EXTRAS) };
+        }
+        if (activityFile) {
+          await activityFile.finish();
+          // From here on the delta is in the file. Nothing after may put it back.
+          this.inFlight = {};
+          nextActivity = { value, text, stamp: await this.stampAfterWrite(ACTIVITY) };
+        }
+      } catch (error) {
+        await Promise.all(ready.map((file) => file.drop()));
+        // The two files belong together, so a change that got half way is undone.
+        // Should even that fail, the note stays, and the next step finishes the change.
+        if (extrasMoved && changed) {
+          await (extras.text ? writeWhole(this.at(EXTRAS), extras.text) : fs.rm(this.at(EXTRAS), { force: true }));
+        }
+        if (both) {
+          await fs.rm(this.at(PENDING), { force: true });
+        }
         throw error;
       }
-      this.diskText = "";
-      this.diskStamp = "";
-      return emptyDatabase();
+      if (both) {
+        // If this fails, the next step finds the change done and only removes the note.
+        await fs.rm(this.at(PENDING), { force: true }).catch(() => undefined);
+      }
     }
-    if (stamp === this.baseStamp) {
-      this.diskText = this.baseText;
-      this.diskStamp = stamp;
-      return this.base;
-    }
-    if (this.baseStamp !== "") {
-      this.movedUnderneath = true;
-    }
-    const text = await fs.readFile(this.file, "utf8");
-    this.diskText = text;
-    this.diskStamp = stamp;
+    this.adopt(nextActivity, nextExtras);
+  }
+
+  /** With no stamp the next read looks at the file itself, which is slower and never wrong. */
+  private stampAfterWrite(name: string): Promise<string> {
+    return stampOf(this.at(name)).catch(() => UNKNOWN);
+  }
+
+  private async copyBeforeUpgrade(): Promise<void> {
     try {
-      return migrate(JSON.parse(text));
+      await fs.copyFile(this.at(ACTIVITY), this.at(UPGRADE_COPY), fs.constants.COPYFILE_EXCL);
     } catch (error) {
-      // Starting empty would write the empty database back over the original
-      // within seconds, so it is kept aside instead.
-      await this.quarantine(error);
-      this.diskText = "";
-      this.diskStamp = "";
-      return emptyDatabase();
+      // There is one already, and the first copy is the one from before 2.0.
+      if (!isCode(error, "EEXIST")) {
+        throw error;
+      }
     }
   }
 
-  /**
-   * Moves an unreadable file aside rather than overwriting it. Stamped, so a
-   * second failure cannot discard the first casualty, which would be the one
-   * holding the most history.
-   */
-  private async quarantine(reason: unknown): Promise<void> {
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const kept = `${this.file}.${stamp}.corrupt`;
-    try {
-      await fs.rename(this.file, kept);
-      console.error(`[Almanac] activity.json could not be read (${String(reason)}); kept as ${kept}`);
-    } catch (error) {
-      console.error("[Almanac] activity.json could not be read or renamed:", error);
-    }
-  }
-
-  /**
-   * Written to a temporary file and renamed, because rename is atomic. Writing
-   * in place means a crash mid-write leaves a truncated file, which is the one
-   * way this extension could lose a year of history.
-   */
-  private async persist(database: Database): Promise<{ text: string; stamp: string }> {
-    const text = JSON.stringify(database);
-    const temporary = `${this.file}.${process.pid}.tmp`;
-    await fs.mkdir(this.directory, { recursive: true });
-    await fs.writeFile(temporary, text, "utf8");
-    await fs.rename(temporary, this.file);
-    // The rename is the moment the delta is on disk. Nothing after it may put
-    // the delta back, and `adopt` notifies listeners who would otherwise see
-    // it in both `base` and `inFlight`.
-    this.inFlight = {};
-    // An empty stamp when the stat fails forces a real read next time rather
-    // than trusting a base that might be behind the file.
-    const stamp = await fs
-      .stat(this.file)
-      .then((stat) => `${stat.ino}:${stat.mtimeMs}:${stat.size}`)
-      .catch(() => "");
-    return { text, stamp };
-  }
-
-  private adopt(database: Database, text: string, stamp: string): void {
-    const changed = text !== this.baseText;
-    this.base = database;
-    this.baseText = text;
-    this.baseStamp = stamp;
-    this.view = undefined;
-    if (changed) {
-      for (const listener of this.listeners) {
+  private adopt(activity: Loaded<Database>, extras: Loaded<Extras>): void {
+    const moved = activity.text !== this.activity.text || extras.text !== this.extras.text;
+    this.activity = activity;
+    this.extras = extras;
+    this.tracked = undefined;
+    if (moved) {
+      for (const listener of [...this.listeners]) {
         listener();
       }
     }
   }
 
   /**
-   * Runs `step` while holding the lock file, and returns false when the lock
-   * could not be taken in time. The wait is bounded and short: a delta that
-   * misses this write simply rides the next one, two seconds later.
+   * The last write of this window. There is no next one to carry what it could
+   * not land, so it tries a few times. VS Code allows about five seconds.
    */
-  private async withLock(step: () => Promise<void>): Promise<boolean> {
-    await fs.mkdir(this.directory, { recursive: true });
-    for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt += 1) {
-      const handle = await fs.open(this.lockFile, "wx").catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "EEXIST") {
-          throw error;
-        }
-        return undefined;
-      });
-      if (handle) {
-        try {
-          await handle.close();
-          await step();
-        } finally {
-          await fs.rm(this.lockFile, { force: true });
-        }
-        return true;
-      }
-      await this.clearStaleLock();
-      await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
-    }
-    console.error("[Almanac] activity.json is locked by another window; will retry");
-    return false;
-  }
-
-  /**
-   * Stolen by rename rather than removed, so two windows finding the same
-   * stale lock cannot both "clear" it: only one rename succeeds, and the
-   * other's removal can no longer hit a lock the winner has since created.
-   */
-  private async clearStaleLock(): Promise<void> {
-    const stolen = `${this.lockFile}.${process.pid}.stale`;
-    try {
-      const stat = await fs.stat(this.lockFile);
-      if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
-        await fs.rename(this.lockFile, stolen);
-        await fs.rm(stolen, { force: true });
-      }
-    } catch {
-      // Gone already, or another window got there first. Either way we retry.
-    }
-  }
-
-  dispose(): void {
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = undefined;
-    }
+  async close(): Promise<void> {
     this.listeners.clear();
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      await this.flush();
+      if (Object.keys(this.delta).length === 0) {
+        break;
+      }
+    }
+    clearTimeout(this.timer);
+    this.timer = undefined;
   }
 }
