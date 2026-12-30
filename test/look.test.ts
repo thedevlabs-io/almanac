@@ -115,7 +115,7 @@ test("fonts ship with the extension, and motion can be turned off", () => {
   }
   assert.match(readFileSync("media/fonts/LICENSE", "utf8"), /SIL OPEN FONT LICENSE/i);
   assert.match(css, /prefers-reduced-motion: reduce/);
-  assert.match(css, /:focus-visible \{ outline: 2px/);
+  assert.match(css, /:focus-visible, \.input:focus-within \{ outline: 2px/);
 });
 
 test("the icon is a dark tile with one flat orange", () => {

@@ -103,7 +103,7 @@ body {
 }
 ::selection { background: var(--accent); color: var(--on-accent); }
 :focus { outline: none; }
-:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+:focus-visible, .input:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
 p, h1, h2, h3, dl, dd, ul { margin: 0; }
 strong { font-weight: 600; }
 .muted { color: var(--muted); }
