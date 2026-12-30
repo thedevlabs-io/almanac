@@ -206,7 +206,7 @@ export function comparison(
   const { name = (key: string) => key, limit = changes.length, now, before } = options;
   const top = Math.max(1, ...changes.flatMap((change) => [change.now, change.before]));
   const rest = changes.length - limit;
-  return `<table class="table compare"><thead><tr><th scope="col">${esc(heading)}</th><td></td><th scope="col" class="number">${esc(
+  return `<div class="scroll"><table class="table compare"><thead><tr><th scope="col">${esc(heading)}</th><td></td><th scope="col" class="number">${esc(
     now
   )}</th><th scope="col" class="number">${esc(before)}</th><th scope="col" class="number">Change</th></tr></thead><tbody>${changes
     .slice(0, limit)
@@ -220,5 +220,5 @@ export function comparison(
           change.now - change.before
         )}</td></tr>`
     )
-    .join("")}</tbody></table>${rest > 0 ? `<p class="caveat">And ${rest} more with less time.</p>` : ""}`;
+    .join("")}</tbody></table></div>${rest > 0 ? `<p class="caveat">And ${rest} more with less time.</p>` : ""}`;
 }

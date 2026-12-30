@@ -237,7 +237,7 @@ function review(context: Context): string {
       }
       ${counts("Active days", now.activeDays, then.activeDays)}${counts("Sessions", now.sessions, then.sessions)}${counts("Commits", now.commits, then.commits)}
     </tbody></table>`)}
-    ${card("Time of day", "", comparison(sizes, "Part of the day", result.dayParts, names))}
+    ${card("Time of day", "", comparison(sizes, "Hours", result.dayParts, names))}
     ${card("Repositories", "", result.repos.length ? comparison(sizes, "Repository", result.repos, { ...names, limit: 8 }) : "<p>No repository time in either.</p>")}
     ${card("Languages", "", result.languages.length ? comparison(sizes, "Language", result.languages, { ...names, limit: 8, name: languageName }) : "<p>No language time in either.</p>")}
   </div>`;
