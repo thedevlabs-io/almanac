@@ -138,10 +138,10 @@ function clientsTable(report: Report): string {
             });
       return `<tr><th scope="row">${esc(client.client)}<span class="muted sub">${esc(client.repos.join(", "))}</span></th><td class="number">${
         client.days
-      }</td><td class="number">${duration(client.tracked)}</td><td class="number">${signedDuration(client.corrected)}</td><td class="number"><strong>${duration(
+      }</td><td class="number">${duration(client.tracked)}</td><td class="number">${signedDuration(client.corrected)}</td><td class="number">${duration(
         client.billable
-      )}</strong></td><td class="number">${rate}</td><td class="number">${
-        client.cents === undefined ? '<span class="muted">none</span>' : `<strong>${esc(money(client.cents, report.currency))}</strong>`
+      )}</td><td class="number">${rate}</td><td class="number">${
+        client.cents === undefined ? '<span class="muted">none</span>' : `${esc(money(client.cents, report.currency))}`
       }</td></tr>`;
     })
     .join("");
@@ -163,9 +163,9 @@ function daysTable(report: Report): string {
         (row) =>
           `<tr><th scope="row">${fullDateText(row.date)}</th><td class="words">${esc(row.client)}</td><td class="words muted">${esc(
             row.repos.join(", ")
-          )}</td><td class="number">${duration(row.tracked)}</td><td class="number">${signedDuration(row.corrected)}</td><td class="number"><strong>${duration(
+          )}</td><td class="number">${duration(row.tracked)}</td><td class="number">${signedDuration(row.corrected)}</td><td class="number">${duration(
             row.billable
-          )}</strong></td><td class="number">${row.cents === undefined ? "" : esc(money(row.cents, report.currency))}</td></tr>`
+          )}</td><td class="number">${row.cents === undefined ? "" : esc(money(row.cents, report.currency))}</td></tr>`
       )
       .join("")}</tbody></table></div>`
   );

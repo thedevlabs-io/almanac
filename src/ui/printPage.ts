@@ -26,21 +26,20 @@ export function printPage(report: Report, settings: Settings, fonts: { text: str
 @font-face{font-family:"Geist Mono";font-weight:100 900;src:url(data:font/woff2;base64,${fonts.mono}) format("woff2")}
 @page{margin:16mm}
 *{box-sizing:border-box}
-body{margin:0 auto;max-width:60rem;padding:2rem;background:#fffdfa;color:#0e0e10;font:14px/1.5 Geist,system-ui,sans-serif;font-variant-numeric:tabular-nums}
-h1{margin:0;font-size:28px;line-height:1.1;letter-spacing:-.025em}
-h2{margin:2rem 0 .5rem;font-size:16px;letter-spacing:-.02em}
+body{margin:0 auto;max-width:60rem;padding:2rem;background:#fffdfa;color:#0e0e10;font:13px/1.5 Geist,system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+h1{margin:0;font-size:20px;font-weight:600;line-height:1.3;letter-spacing:-.025em}
+h2{margin:2rem 0 .5rem;font-size:14px;font-weight:600;letter-spacing:-.015em}
 p{margin:.35rem 0;color:#4b4a50}
 .total{margin:1.25rem 0;padding:1rem 1.25rem;border:1px solid #dcdad5;border-radius:12px;display:flex;flex-wrap:wrap;gap:.5rem 2.5rem;break-inside:avoid}
-.total span{display:block;font:500 12px "Geist Mono",monospace;color:#ab4f08}
-.total strong{font-size:22px;letter-spacing:-.02em}
+.total span{display:block;font:400 12px "Geist Mono",monospace;color:#ab4f08}
+.total strong{font-size:22px;font-weight:600;letter-spacing:-.02em}
 table{width:100%;border-collapse:collapse}
 thead{display:table-header-group}
 tr{break-inside:avoid}
 th,td{padding:.4rem .625rem;border-bottom:1px solid #dcdad5;text-align:left;vertical-align:top;overflow-wrap:anywhere}
-thead th{font:500 12px "Geist Mono",monospace;color:#4b4a50;background:#f4f2ee;print-color-adjust:exact;-webkit-print-color-adjust:exact}
-tbody th{font-weight:600}
+thead th{font:400 12px "Geist Mono",monospace;color:#4b4a50;background:#f4f2ee;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+tbody th{font-weight:400}
 .n{text-align:right;white-space:nowrap}
-tfoot th,tfoot td{font-weight:700;border-bottom:0}
 @media print{body{padding:0;max-width:none;background:#fff}}
 </style></head><body>
 <h1>Time report</h1>

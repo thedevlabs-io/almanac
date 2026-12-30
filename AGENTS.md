@@ -41,9 +41,10 @@ scripts/        smoke test, previews, pictures, fixtures
 
 ## The look
 
-The panels follow **The Dev Labs design** and not the editor's theme: its colours, controls, Geist fonts and flask mark. The maintainer decided this in 2.0. `test/look.test.ts` holds the colours and their contrast.
+The panels follow **The Dev Labs design** and not the editor's theme: its colours, controls, Geist fonts and flask mark. The maintainer decided this in 2.0. `test/look.test.ts` holds the colours, their contrast, and the sizes and weights of text.
 
 - Light or dark comes from the class VS Code puts on the body, never from the operating system.
+- Text is light: 400 by default, 500 for controls and labels, 600 for titles and the large figures. Tell things apart with colour, size and space, never with weight.
 - High contrast uses the editor's own colours and borders. That is for access, and stays.
 - Text on orange is `#0e0e10`. One orange button per area. Charts use orange and neutrals only.
 - Colour is never the only sign. Charts have a table, a legend with real values, and a label for a screen reader.

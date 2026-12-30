@@ -125,3 +125,43 @@ test("the icon is a dark tile with one flat orange", () => {
   const png = readFileSync("media/icon.png");
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [256, 256]);
 });
+
+test("text stays light: 600 is for titles and large figures, 500 for controls", () => {
+  const paper = /<style>([^]*?)<\/style>/.exec(readFileSync("src/ui/printPage.ts", "utf8"))?.[1] ?? "";
+  for (const [sheet, bold, medium] of [
+    [
+      css,
+      ["h1", "h2", ".figure strong", ".verdict strong", ".stats .value", ".empty h3"],
+      [
+        ".button, .segmented button, .segmented label span, .tabs button",
+        '.segmented button[aria-pressed="true"], .segmented input:checked + span',
+        '.tabs button[aria-selected="true"]',
+        ".covers", ".pill", ".field > label, .field legend", ".filter summary",
+      ],
+    ],
+    [paper, ["h1", "h2", ".total strong"], []],
+  ] as [string, string[], string[]][]) {
+    const found: Record<string, string[]> = {};
+    for (const [, selector = "", body = ""] of sheet.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const weight = /font-weight:\s*([^;}]+)/.exec(body)?.[1] ?? /(?:^|[;\s])font:\s*(\d+) /.exec(body)?.[1];
+      if (weight && selector.trim() !== "@font-face") {
+        (found[weight.trim()] ??= []).push(selector.trim());
+      }
+    }
+    assert.deepEqual(Object.keys(found).filter((weight) => !["400", "500", "600", "inherit"].includes(weight)), []);
+    assert.deepEqual(found["600"], bold);
+    assert.deepEqual(found["500"] ?? [], medium);
+    assert.match(sheet, /-webkit-font-smoothing:\s*antialiased/);
+    assert.match(sheet, /text-rendering:\s*optimizeLegibility/);
+    // A browser makes these bold unless it is told not to.
+    assert.match(sheet, /thead th\s*\{\s*font:\s*400/);
+    assert.match(sheet, /tbody th\s*\{\s*font-weight:\s*400/);
+  }
+  assert.match(css, /\nstrong \{ font-weight: inherit; \}/);
+});
+
+test("text is as large as the design says", () => {
+  const sizes = [...css.matchAll(/font(?:-size)?:[^;}]*?([\d.]+)rem/g)].map(([, size]) => Number(size) * 16);
+  assert.ok(sizes.length > 15);
+  assert.deepEqual([...new Set(sizes)].sort((a, b) => a - b), [12, 13, 14, 16, 20, 22, 24]);
+});
