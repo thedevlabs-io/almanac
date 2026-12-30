@@ -32,6 +32,8 @@ export class Signals {
   private armed = false;
   private readonly startedAt = Date.now();
   private wasActive = vscode.window.state.active;
+  /** Whether the window answered since the last tick. */
+  private answered = true;
   private lastEdit = 0;
   private topLine: { uri: string; line: number } | undefined;
   private disposed = false;
@@ -52,9 +54,20 @@ export class Signals {
   /**
    * Looks at the window flag. Called on every tick, because the flag only
    * reports its changes, and somebody typing steadily in a terminal makes none.
+   *
+   * Extensions of a browser tab or a remote window run on another computer, and go
+   * on for hours after the tab was closed or the laptop slept. The state they
+   * have is then the last one they were told, often "in use". So the window is
+   * asked something on every tick, and one that did not answer has no focus.
    */
   sample(): void {
-    this.noteWindow(vscode.window.state);
+    const { focused, active } = vscode.window.state;
+    this.noteWindow({ focused: focused && this.answered, active });
+    this.answered = false;
+    void vscode.commands.executeCommand("setContext", "almanac.asked", true).then(
+      () => (this.answered = true),
+      () => (this.answered = true)
+    );
   }
 
   private noteWindow({ focused, active }: vscode.WindowState): void {

@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import * as path from "node:path";
 import * as vscode from "vscode";
 import { readCorrection, type CorrectionInput } from "../core/corrections";
 import { reportCsv } from "../core/csv";
@@ -10,7 +12,7 @@ import type { View } from "./html";
 import { importView } from "./importView";
 import { printPage } from "./printPage";
 import { reportOf, reportView, REPORT_TABS, type ReportState } from "./reportView";
-import { openPanel, Screen, today, type App, type Message } from "./screen";
+import { openPanel, place, Screen, today, type App, type Message } from "./screen";
 import { todayView } from "./todayView";
 
 /** Commands that a button in a webview may run. A message cannot name any other. */
@@ -96,6 +98,7 @@ export class Dashboard {
       ...this.state,
       days: this.app.store.days,
       corrections: this.app.store.corrections,
+      place: place(),
       settings: this.app.settings.current,
       today: today(),
     });
@@ -245,8 +248,8 @@ export class ReportPanel {
       ).toString("base64");
     const text = printPage(report, settings, { text: await font("geist.woff2"), mono: await font("geist-mono.woff2") });
     const saved = await saveFile("Save the report to print", this.fileName("html"), { "Web page": ["html"] }, text, "Open to print");
-    if (saved) {
-      await vscode.env.openExternal(saved);
+    if (saved && !(await vscode.env.openExternal(saved))) {
+      void vscode.window.showWarningMessage(`The report could not be opened. It is saved at ${saved.fsPath}`);
     }
   }
 }
@@ -259,12 +262,19 @@ export async function saveFile(
   text: string,
   action?: string
 ): Promise<vscode.Uri | undefined> {
-  const target = await vscode.window.showSaveDialog({ title, defaultUri: vscode.Uri.file(name), filters });
+  const far = place() === "workspace";
+  // Elsewhere a bare name would mean the root of the server, where nobody may write.
+  const folder = far ? vscode.workspace.workspaceFolders?.[0]?.uri : undefined;
+  const defaultUri = folder ? vscode.Uri.joinPath(folder, name) : vscode.Uri.file(far ? path.join(homedir(), name) : name);
+  const target = await vscode.window.showSaveDialog({ title, defaultUri, filters });
   if (!target) {
     return undefined;
   }
   await vscode.workspace.fs.writeFile(target, Buffer.from(text, "utf8"));
-  const choice = await vscode.window.showInformationMessage(`Saved to ${target.fsPath}`, ...(action ? [action] : []));
+  // A browser on another computer cannot open the file, so there it is only said where it is.
+  const where = far ? `Saved in the workspace, to ${target.fsPath}. ${action ? "Download it from the Explorer to open or print it." : ""}`.trim() : `Saved to ${target.fsPath}`;
+  const actions = action && !far ? [action] : [];
+  const choice = await vscode.window.showInformationMessage(where, ...actions);
   return choice && choice === action ? target : undefined;
 }
 
@@ -310,7 +320,7 @@ export function askAboutImport(
   return new Promise((resolve) => {
     const panel = openPanel(app, "almanac.importPreview", "Import into Almanac");
     panel.onDidDispose(() => resolve(undefined));
-    new Screen(app, panel, "import", () => importView(name, preview), ({ type, value }) => {
+    new Screen(app, panel, "import", () => importView(name, preview, place()), ({ type, value }) => {
       if (type === "import" && (value === "merge" || value === "replace")) {
         resolve(value);
         panel.dispose();

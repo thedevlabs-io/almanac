@@ -26,6 +26,7 @@ scripts/        smoke test, previews, pictures, fixtures
 1. **Honesty.** `presence.ts` defines a tracked minute: the window has focus, and a person did something in it within the idle time. Nothing else may credit a day.
    - A signal is `human` only when software cannot produce it. Everything else is `machine`: it extends a clock for `MACHINE_GRACE_WINDOWS` idle windows after the last human signal, and never starts one.
    - `window.state.active` starts as true in every new window, so it is not believed until a person was seen, or `ACTIVE_SETTLE_MS` passed.
+   - In a browser or a remote window the extension outlives the window by hours, with the last state it was told. So the window is asked something on every tick, and one that does not answer has no focus.
    - An interval longer than `SUSPEND_MS` is dropped whole. The computer slept.
    - Every figure on a screen says which days it covers. Tracked time and time added by hand are never one number without saying so.
 2. **Privacy.** No network code, ever. Totals per day, never events. No file names, contents, full paths or terminal output. Distinct files are counted with a set in memory.

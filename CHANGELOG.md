@@ -55,6 +55,9 @@ and commands carry over.
   longer lost.
 - A name that starts with a line break, a blank or a full width sign can no
   longer run as a formula in a CSV. Nor can what follows a semicolon.
+- A remote window or a browser tab that is closed, or whose computer sleeps, no
+  longer counts on. The extension runs on elsewhere for hours after that, and
+  the last thing it heard was that the window is in use.
 - An `almanac.retentionDays` of 0 means the default, as in 1.x, and deletes
   nothing. It is now one setting for the computer, so a repository you open
   cannot change it.

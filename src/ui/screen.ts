@@ -13,6 +13,11 @@ export interface App {
   tracker: Tracker;
 }
 
+/** Where the data is, in words. With VS Code in a browser, or a remote window, it is with the workspace and not with the person. */
+export function place(): "computer" | "workspace" {
+  return vscode.env.uiKind === vscode.UIKind.Web || vscode.env.remoteName ? "workspace" : "computer";
+}
+
 /** From a webview, so neither half of it is to be trusted. */
 export interface Message {
   type: string;

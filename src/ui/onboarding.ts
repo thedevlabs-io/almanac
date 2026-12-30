@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import type { App } from "./screen";
+import { place, type App } from "./screen";
 
 const SEEN = "almanac.introShown";
 const SEEN_2 = "almanac.whatsNew2";
@@ -21,9 +21,10 @@ export async function greet({ context }: App): Promise<void> {
   }
   await context.globalState.update(SEEN, true);
   await context.globalState.update(SEEN_2, true);
+  const far = place() === "workspace";
   const [text, ...actions] = known
-    ? ["Almanac 2 has a sidebar, goals, a weekly review and hourly rates. Your history is all here, and still only on this computer.", "Open the sidebar", "Open the dashboard"]
-    : ["Almanac now counts how you work. Nothing leaves this computer.", "Show me how it works", "Open the sidebar"];
+    ? [`Almanac 2 has a sidebar, goals, a weekly review and hourly rates. Your history is all here, and still only ${far ? "in this workspace" : "on this computer"}.`, "Open the sidebar", "Open the dashboard"]
+    : [`Almanac now counts how you work. Nothing leaves this ${far ? "workspace" : "computer"}.`, "Show me how it works", "Open the sidebar"];
   const choice = await vscode.window.showInformationMessage(text ?? "", ...actions);
   if (choice === "Show me how it works") {
     await showIntroduction();

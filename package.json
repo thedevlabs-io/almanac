@@ -1,7 +1,7 @@
 {
   "name": "almanac",
   "displayName": "Almanac",
-  "description": "Tracks how you work in VS Code, honestly and only on your computer: a heatmap, goals, streaks, a weekly review and client reports.",
+  "description": "Tracks how you work in VS Code, honestly and without sending it anywhere: a heatmap, goals, streaks, a weekly review and client reports.",
   "version": "2.0.0",
   "publisher": "thedevlabs-io",
   "author": {
@@ -376,8 +376,8 @@
           },
           {
             "id": "almanac.welcome.privacy",
-            "title": "Nothing leaves this computer",
-            "description": "Almanac has no network code. Your history is in two files you can export, move or delete.\n[Export my data](command:almanac.export)",
+            "title": "No account and no network code",
+            "description": "Nothing you do is sent anywhere. Your history is in two files you can export, move or delete.\n[Export my data](command:almanac.export)",
             "media": {
               "markdown": "media/walkthrough/privacy.md",
               "altText": "What Almanac stores"

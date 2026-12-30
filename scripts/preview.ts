@@ -150,7 +150,7 @@ sidebar("empty", none, { status: { state: "stopped", reason: "Nothing has happen
 const options = { oldest: shift(TODAY, -730), newId: () => "preview-new-id" };
 const other = readExport(exportOf({ days: Object.fromEntries(Object.entries(full.days).slice(-60)), extras: { ...emptyExtras("preview-other"), corrections } }), TODAY);
 const mine = { days: Object.fromEntries(Object.entries(full.days).slice(0, -30)) as Record<DayKey, Days[DayKey]>, extras: emptyExtras("preview-mine") };
-write("import", "import", importView("almanac-export.json", previewImport(mine, other, options)));
+write("import", "import", importView("almanac-export.json", previewImport(mine, other, options), "computer"));
 
 const font = (name: string): string => readFileSync(`media/fonts/${name}`).toString("base64");
 writeFileSync(

@@ -1,6 +1,6 @@
 # Almanac
 
-How you work in VS Code: days, repositories, languages and hours, counted honestly and kept only on your computer.
+How you work in VS Code: days, repositories, languages and hours, counted honestly and sent nowhere.
 
 ![A week against the week before it: time in total, by time of day, by repository and by language](media/walkthrough/review.dark.webp)
 
@@ -66,7 +66,7 @@ A client's amount is all of its billable time at its rate, rounded to the cent o
 
 ## Your data
 
-Everything is in two files in this extension's storage folder on your computer.
+Everything is in two files in this extension's storage folder on your computer. With VS Code in a browser, over SSH, in WSL or in a dev container, extensions run on the other side, so the files are there: with the server, the distribution or the container, and gone when it is deleted.
 
 - `activity.json`: totals per day. Seconds per hour, language, repository, folder and kind of activity. Counts of edits, saves, files, sessions and your own commits.
 - `almanac-2.json`: corrections and imports.

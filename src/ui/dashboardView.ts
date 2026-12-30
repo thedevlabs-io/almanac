@@ -42,6 +42,8 @@ export interface DashboardState {
   corrections: Correction[];
   settings: Settings;
   today: DayKey;
+  /** Where the data is, which is not in front of the person when VS Code runs elsewhere. A computer when left out. */
+  place?: "computer" | "workspace";
   tab: DashboardTab;
   choice: RangeChoice;
   /** A day that was clicked, shown in full. */
@@ -81,7 +83,7 @@ export function dashboardView(state: DashboardState): View {
   return {
     body: `${header(
       "Almanac",
-      "How you work, on this computer only.",
+      state.place === "workspace" ? "How you work, in this workspace only." : "How you work, on this computer only.",
       `${button("Client report", "open", { value: "report" })}${button("Export", "open", { value: "export", tone: "plain" })}`
     )}${tabs("Dashboard", DASHBOARD_TABS, state.tab)}${rangePicker(state.choice, range, state.today)}${tabPanel(state.tab, body)}`,
     css: sizes.css,

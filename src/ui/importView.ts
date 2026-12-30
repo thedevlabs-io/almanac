@@ -4,10 +4,10 @@ import type { ImportPreview } from "../core/transfer";
 import { esc, type View } from "./html";
 import { button, card, facts, header, note } from "./parts";
 
-const OLD_FILE = "This file is from Almanac 1.x and does not say which computer made it.";
+const OLD_FILE = "This file is from Almanac 1.x and does not say where it was made.";
 
 /** What a file holds and what each choice would do, before anything is written. */
-export function importView(name: string, preview: ImportPreview): View {
+export function importView(name: string, preview: ImportPreview, place: "computer" | "workspace"): View {
   const { merge, replace } = preview;
   const covers = preview.from && preview.to ? spanText(preview.from, preview.to) : "no tracked days";
   const change = (after: number): string => `${duration(preview.before)} now, ${duration(after)} after`;
@@ -42,8 +42,8 @@ export function importView(name: string, preview: ImportPreview): View {
           nothingNew
             ? "Everything in this file is here already, so merging it changes nothing."
             : preview.ownData
-              ? `${preview.named ? "This file holds time from this computer." : `${OLD_FILE} Its days match the ones here, so it is taken for this computer's own.`} Where both have a day, the larger reading is kept, so nothing counts twice.`
-              : `${preview.named ? "This file is from another computer." : `${OLD_FILE} Its days do not match the ones here, so it is taken for another computer's.`} Its time is added to yours. Importing it again adds nothing.`
+              ? `${preview.named ? `This file holds time from this ${place}.` : `${OLD_FILE} Its days match the ones here, so it is taken for this ${place}'s own.`} Where both have a day, the larger reading is kept, so nothing counts twice.`
+              : `${preview.named ? `This file is from another ${place}.` : `${OLD_FILE} Its days do not match the ones here, so it is taken for another ${place}'s.`} Its time is added to yours. Importing it again adds nothing.`
         )}</p><div class="actions">${button("Merge", "import", { value: "merge", tone: "primary", disabled: nothingNew })}</div>`
       )}
       ${card(

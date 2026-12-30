@@ -38,7 +38,7 @@ globalThis.setInterval = (run, every) => {
 globalThis.clearInterval = (timer) => pending.delete(timer);
 
 /** Lets time pass, ticking everything that is due, in order. */
-function pass(ms, during = () => {}) {
+async function pass(ms, during = () => {}) {
   for (const end = now + ms; now < end; ) {
     now = Math.min(end, ...[...pending].map((timer) => timer.next));
     during();
@@ -48,6 +48,8 @@ function pass(ms, during = () => {}) {
         timer.run();
       }
     }
+    // What VS Code answers at once gets its turn before the next timer.
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
 }
 
@@ -100,6 +102,8 @@ let bar;
 let focused = true;
 let active = true;
 let commits = [];
+/** Whether there is still a window at the other end. A browser tab can be closed without a word. */
+let connected = true;
 
 /** A webview that keeps what it was given, and can be pressed. */
 function webviewHost(id) {
@@ -209,7 +213,15 @@ const vscode = {
       commands.set(id, run);
       return { dispose: () => commands.delete(id) };
     },
-    executeCommand: async (id, ...args) => (commands.has(id) ? commands.get(id)(...args) : contexts.push([id, ...args])),
+    executeCommand: async (id, ...args) => {
+      if (commands.has(id)) {
+        return commands.get(id)(...args);
+      }
+      if (!connected) {
+        return new Promise(() => {});
+      }
+      return id === "setContext" ? undefined : contexts.push([id, ...args]);
+    },
   },
   debug: {
     onDidChangeActiveStackItem: event("stack"),
@@ -217,7 +229,8 @@ const vscode = {
     onDidTerminateDebugSession: event("debugEnd"),
   },
   tasks: { onDidStartTask: event("taskStart"), onDidEndTask: event("taskEnd") },
-  env: { openExternal: async (target) => contexts.push(["external", target.fsPath]) },
+  UIKind: { Desktop: 1, Web: 2 },
+  env: { uiKind: 1, remoteName: undefined, openExternal: async (target) => Boolean(contexts.push(["external", target.fsPath])) },
   extensions: {
     getExtension: () => ({
       isActive: true,
@@ -280,15 +293,15 @@ try {
   assert.equal((await written()).commits, 1, "a commit counts once, and only your own");
   step("commits are your own, each once");
 
-  pass(100 * 1000);
+  await pass(100 * 1000);
   window({ active: false });
-  pass(60 * MINUTE);
+  await pass(60 * MINUTE);
   assert.equal((await written()).activeSeconds, 0);
   step("a restored window that nobody touches credits nothing");
 
   /* A terminal, and no other sign than VS Code's own flag. */
   window({ active: true });
-  pass(20 * MINUTE);
+  await pass(20 * MINUTE);
   let now_ = await written();
   assert.equal(now_.activeSeconds, 20 * 60);
   assert.deepEqual(Object.keys(now_.signals), ["terminal"]);
@@ -304,7 +317,7 @@ try {
   const print = () => more.splice(0).forEach((resolve) => resolve("output"));
   const before = now_.activeSeconds;
   for (let minute = 0; minute < 60; minute += 1) {
-    pass(MINUTE);
+    await pass(MINUTE);
     print();
     await new Promise((resolve) => setTimeout(resolve, 2));
   }
@@ -318,47 +331,71 @@ try {
 
   /* Focus */
   window({ active: true });
-  pass(MINUTE);
+  await pass(MINUTE);
   const there = (await written()).activeSeconds;
-  const repoThere = day().projects.acme.seconds;
   window({ focused: false, active: false });
-  pass(5 * MINUTE);
+  await pass(5 * MINUTE);
   assert.equal((await written()).activeSeconds, there);
   step("a window without focus credits nothing");
 
+  /* A browser tab that is closed, or a computer that sleeps with a remote window
+     open. The extension runs on for hours, and the last it heard was "in use". */
+  window({ focused: true, active: true });
+  await pass(MINUTE);
+  const last = (await written()).activeSeconds;
+  assert.equal(last - there, 60);
+  connected = false;
+  await pass(3 * 60 * MINUTE);
+  assert.ok((await written()).activeSeconds - last <= 15, "a window that is gone was counted");
+  connected = true;
+  await pass(MINUTE);
+  const back = (await written()).activeSeconds;
+  assert.ok(back - last >= 30, "and it counts again once it is back");
+  window({ focused: false, active: true });
+  await pass(60 * MINUTE);
+  assert.equal((await written()).activeSeconds, back);
+  step("a window that is closed or cut off without a word credits nothing, nor does a browser tab in the background");
+  window({ focused: true });
+  await pass(MINUTE);
+  window({ focused: false, active: false });
+  await pass(MINUTE);
+  now_ = await written();
+  const dayBefore = now_.activeSeconds;
+  const repoBefore = now_.projects.acme.seconds;
+
   set("concurrentProjects", true);
   fire("taskEnd", {});
-  pass(5 * MINUTE);
+  await pass(5 * MINUTE);
   now_ = await written();
-  assert.equal(now_.activeSeconds, there, "the day is not longer for it");
-  assert.equal(now_.projects.acme.seconds - repoThere, 5 * 60);
+  assert.equal(now_.activeSeconds, dayBefore, "the day is not longer for it");
+  assert.equal(now_.projects.acme.seconds - repoBefore, 5 * 60);
   step("with almanac.concurrentProjects, its repository goes on and the day does not");
   set("concurrentProjects", false);
 
   /* The computer sleeps. */
   window({ focused: true, active: true });
-  pass(MINUTE);
+  await pass(MINUTE);
   const awake = (await written()).activeSeconds;
   now += 3 * 60 * MINUTE;
   for (const timer of pending) timer.next = now + 1;
-  pass(1);
+  await pass(1);
   assert.equal((await written()).activeSeconds, awake, "three hours asleep are not even one tick");
   step("a computer that slept earns nothing for it");
 
   /* Settings that leave the terminal out, and pausing. */
   set("countTerminal", false);
-  pass(20 * MINUTE);
+  await pass(20 * MINUTE);
   const drained = (await written()).activeSeconds;
-  pass(30 * MINUTE);
+  await pass(30 * MINUTE);
   assert.equal((await written()).activeSeconds, drained);
   step("almanac.countTerminal turned off counts no terminal, under any name");
   set("countTerminal", true);
   await run("pause");
-  pass(10 * MINUTE);
+  await pass(10 * MINUTE);
   assert.equal((await written()).activeSeconds, drained);
   assert.match(bar.text, /debug-pause/);
   await run("resume");
-  pass(MINUTE);
+  await pass(MINUTE);
   assert.ok((await written()).activeSeconds > drained);
   step("pause stops everything and resume starts it again");
 
@@ -367,7 +404,7 @@ try {
   vscode.window.activeTextEditor = { document };
   fire("activeEditor", vscode.window.activeTextEditor);
   const language = (await written()).languages?.typescript ?? 0;
-  pass(5 * MINUTE);
+  await pass(5 * MINUTE);
   fire("textChange", { document, contentChanges: [{}] });
   fire("save", document);
   now_ = await written();
@@ -424,6 +461,18 @@ try {
   await run("printReport");
   assert.match(saved.at(-1)[1], /font\/woff2;base64,.{1000}/);
   assert.equal(contexts.at(-1)[0], "external");
+  for (const elsewhere of [{ uiKind: 2 }, { remoteName: "ssh-remote" }]) {
+    Object.assign(vscode.env, { uiKind: 1, remoteName: undefined }, elsewhere);
+    const opened_ = contexts.length;
+    answers.push(["save", uri(path.join(temporary, "report.html"))]);
+    await run("printReport");
+    assert.equal(contexts.length, opened_, "a browser was sent to a file it cannot reach");
+    assert.equal(said.at(-2)[1].defaultUri.fsPath, path.join(opened, path.basename(said.at(-2)[1].defaultUri.fsPath)));
+    assert.match(said.at(-1)[1], /Saved in the workspace, to .*report\.html.*Download it/);
+    assert.equal(said.at(-1).length, 2, "and no button that would do nothing");
+  }
+  Object.assign(vscode.env, { uiKind: 1, remoteName: undefined });
+  step("in a browser or a remote window it says where the report is, and opens nothing");
   step("a report is saved as CSV without a formula in it, and as a page to print");
 
   /* Export and import */
@@ -464,7 +513,7 @@ try {
   step("deleting asks first, and then leaves two empty files");
 
   /* The end of a window */
-  pass(MINUTE);
+  await pass(MINUTE);
   chunks = null;
   print();
   const errors = said.filter(([kind]) => kind === "error");

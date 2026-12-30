@@ -45,7 +45,7 @@ const sidebar = (more: Partial<TodayState> = {}): View =>
 
 function importScreen(): View {
   const file = readExport(exportOf({ days, extras: { ...emptyExtras("other-computer"), corrections } }), TODAY);
-  return importView(EVIL, previewImport({ days: {}, extras: emptyExtras("this-computer") }, file, { oldest: "2025-01-01", newId: () => "made-up-id" }));
+  return importView(EVIL, previewImport({ days: {}, extras: emptyExtras("this-computer") }, file, { oldest: "2025-01-01", newId: () => "made-up-id" }), "computer");
 }
 
 const screens: [string, View][] = [
@@ -191,6 +191,18 @@ test("where the days add up to other cents than the amount, the days say so", ()
   }
 });
 
+test("where VS Code runs elsewhere, no screen says that the data is on this computer", () => {
+  assert.match(dashboard().body, /on this computer only/);
+  assert.match(dashboard({ place: "workspace" }).body, /in this workspace only/);
+  const options = { oldest: "2025-01-01", newId: () => "made-up-id" };
+  const file = readExport(exportOf({ days: { [TODAY]: day(TODAY, 30) }, extras: emptyExtras("other-computer") }), TODAY);
+  const html = importView("x", previewImport({ days, extras: emptyExtras("this-computer") }, file, options), "workspace").body;
+  assert.match(html, /from another workspace/);
+  for (const text of [html, dashboard({ place: "workspace" }).body]) {
+    assert.doesNotMatch(text, /computer/);
+  }
+});
+
 test("a weekday off has no button that could not undo it", () => {
   const off = settingsWith({ "goals.dailyHours": 4, "goals.daysOff": ["wednesday"] });
   const marked = settingsWith({ "goals.dailyHours": 4, "goals.datesOff": [TODAY] });
@@ -207,7 +219,7 @@ test("the hours of a week can be read as a table too", () => {
 test("an import says when it had to work out whose file it is", () => {
   const options = { oldest: "2025-01-01", newId: () => "made-up-id" };
   const here = { days, extras: emptyExtras("this-computer") };
-  const text = (value: object): string => importView("x", previewImport(here, readExport(JSON.stringify({ version: 2, ...value }), TODAY), options)).body;
+  const text = (value: object): string => importView("x", previewImport(here, readExport(JSON.stringify({ version: 2, ...value }), TODAY), options), "computer").body;
   const longer = { ...days[TODAY], activeSeconds: 700 };
   assert.match(text({ days: { ...days, [TODAY]: longer } }), /Its days match the ones here/);
   assert.match(text({ days: { [TODAY]: day(TODAY, { seconds: 900, hour: 5 }) } }), /do not match the ones here/);
