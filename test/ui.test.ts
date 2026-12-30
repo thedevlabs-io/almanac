@@ -173,3 +173,26 @@ test("the printed report loads nothing, and holds what the screen does", () => {
   assert.match(html, /December 2026 so far, 1 to 30 Dec 2026/);
   assert.match(html, /has no repository/);
 });
+
+test("a weekday off has no button that could not undo it", () => {
+  const off = settingsWith({ "goals.dailyHours": 4, "goals.daysOff": ["wednesday"] });
+  const marked = settingsWith({ "goals.dailyHours": 4, "goals.datesOff": [TODAY] });
+  const open = (with_: typeof off): string => dashboardView({ ...full, settings: with_, tab: "overview", choice: month, day: TODAY }).body;
+  const side = (with_: typeof off): string => sidebar({ settings: with_ }).body;
+  for (const html of [open(off), side(off)]) {assert.doesNotMatch(html, /data-send="dayOff"/);}
+  for (const html of [open(marked), side(marked)]) {assert.match(html, /Not a day off/);}
+});
+
+test("the hours of a week can be read as a table too", () => {
+  assert.match(dashboard({ tab: "when" }).body, /<summary>Show as a table[^]*23:00/);
+});
+
+test("an import says when it had to work out whose file it is", () => {
+  const options = { oldest: "2025-01-01", newId: () => "made-up-id" };
+  const here = { days, extras: emptyExtras("this-computer") };
+  const text = (value: object): string => importView("x", previewImport(here, readExport(JSON.stringify({ version: 2, ...value }), TODAY), options)).body;
+  const longer = { ...days[TODAY], activeSeconds: 700 };
+  assert.match(text({ days: { ...days, [TODAY]: longer } }), /Its days match the ones here/);
+  assert.match(text({ days: { [TODAY]: day(TODAY, { seconds: 900, hour: 5 }) } }), /do not match the ones here/);
+  assert.doesNotMatch(text({ days: { ...days, [TODAY]: longer }, almanac: { id: "this-computer" } }), /does not say which/);
+});

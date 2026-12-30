@@ -42,8 +42,7 @@ function rangeFrom(message: Message, choice: RangeChoice): RangeChoice | undefin
     return { kind: "custom", from, to };
   }
   return parseRange(
-    typeof message.value === "string" ? { kind: message.value } : { ...(message.value as object), kind: "custom" },
-    today()
+    typeof message.value === "string" ? { kind: message.value } : { ...(message.value as object), kind: "custom" }
   );
 }
 
@@ -67,7 +66,7 @@ export class Dashboard {
   private readonly screen: Screen;
   private readonly state: Pick<DashboardState, "tab" | "choice" | "day" | "correct"> = {
     tab: "overview",
-    choice: { kind: "week", anchor: today() },
+    choice: { kind: "week" },
   };
 
   private constructor(
@@ -78,14 +77,15 @@ export class Dashboard {
     panel.onDidDispose(() => (Dashboard.open = undefined));
   }
 
-  static show(app: App, tab?: DashboardState["tab"], correct?: string): void {
+  static show(app: App, tab?: DashboardState["tab"], choice?: RangeChoice): void {
     const existing = Dashboard.open;
     const dashboard = existing ?? new Dashboard(app, openPanel(app, "almanac.dashboard", "Almanac"));
     Dashboard.open = dashboard;
     if (tab) {
       dashboard.state.tab = tab;
-      dashboard.state.correct = correct;
+      dashboard.state.correct = undefined;
     }
+    dashboard.state.choice = choice ?? dashboard.state.choice;
     existing?.panel.reveal();
     dashboard.screen.show();
   }
@@ -168,7 +168,7 @@ export class ReportPanel {
   private readonly screen: Screen;
   private readonly state: { tab: ReportState["tab"]; choice: RangeChoice; filter: string[] } = {
     tab: "clients",
-    choice: { kind: "month", anchor: today() },
+    choice: { kind: "month" },
     filter: [],
   };
 
@@ -271,7 +271,7 @@ export async function saveFile(
 /** The sidebar. VS Code makes it when it is opened, and again after it was hidden. */
 export class TodayProvider implements vscode.WebviewViewProvider {
   static readonly id = "almanac.today";
-  private choice: RangeChoice = { kind: "week", anchor: today() };
+  private choice: RangeChoice = { kind: "week" };
 
   constructor(private readonly app: App) {}
 

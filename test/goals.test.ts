@@ -72,3 +72,9 @@ test("days with a goal leave out days off and the time before Almanac was there"
   assert.deepEqual(goalDays(days, [], four, "2026-08-03", "2026-08-09"), { met: 1, of: 3 });
   assert.equal(goalDays({}, [], four, "2026-08-03", "2026-08-09"), undefined);
 });
+
+test("too much taken from one day does not eat another day's time", () => {
+  const days = daysOf({ "2026-08-03": 60, "2026-08-04": 60 });
+  const twice = [correction("2026-08-03", -60), { ...correction("2026-08-03", -60), id: "id-again-x" }];
+  assert.equal(weeklyProgress(days, twice, goals({ weeklySeconds: 7200 }), "2026-08-05")?.seconds, 3600);
+});

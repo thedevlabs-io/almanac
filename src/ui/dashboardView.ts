@@ -1,8 +1,8 @@
-import { correctedSeconds, correctionsIn } from "../core/corrections";
+import { correctedSeconds, correctionsIn, countedBetween } from "../core/corrections";
 import { dateText, daysBetween, fullDateText, shift, spanText, WEEKDAYS, type DayKey } from "../core/day";
 import { MAX_NOTE, type Correction } from "../core/extras";
 import { duration, hourSpan, hourText, languageName, percent, plural, signalName, signedDuration } from "../core/format";
-import { goalDays, streakOf } from "../core/goals";
+import { goalDays, isDayOff, streakOf } from "../core/goals";
 import { ranked } from "../core/maps";
 import { repoTally, treesOf, type FolderNode } from "../core/project";
 import { resolveRange, type DateRange, type RangeChoice } from "../core/range";
@@ -171,12 +171,12 @@ function dayCard({ days, corrections, sizes, settings }: Context, date: DayKey):
   const hand = correctionsIn(corrections, date, date);
   const span = workedSpan(totals.hours);
   const spanWords = span === "all day" ? "all 24 hours" : span ? `between ${hourText(span.from)} and ${hourText(span.to)}` : "";
-  const off = settings.goals.datesOff.has(date);
-  const actions = `<div class="actions">${button("Correct this day", "correct", { value: date })}${button(
-    off ? "Not a day off" : "Mark as a day off",
-    "dayOff",
-    { value: date }
-  )}${button("Close", "day", { value: "", tone: "plain", icon: "close" })}</div>`;
+  const marked = settings.goals.datesOff.has(date);
+  const off = isDayOff(settings.goals, date);
+  const actions = `<div class="actions">${button("Correct this day", "correct", { value: date })}${
+    // A weekday off is a setting for every week, so a single day cannot undo it.
+    off && !marked ? "" : button(marked ? "Not a day off" : "Mark as a day off", "dayOff", { value: date })
+  }${button("Close", "day", { value: "", tone: "plain", icon: "close" })}</div>`;
   const known = hasAnything(dayIn(days, date));
   const body =
     !known && hand.length === 0
@@ -363,7 +363,7 @@ function correctionsTab({ days, corrections, range, totals, corrected, today, co
   return `${stats([
     { label: "Tracked", value: duration(totals.activeSeconds), note: range.short },
     { label: "By hand", value: signedDuration(corrected), note: plural(list.length, "correction") },
-    { label: "Together", value: duration(Math.max(0, totals.activeSeconds + corrected)), note: "what goals count" },
+    { label: "Together", value: duration(countedBetween(days, corrections, range.from, range.to)), note: "what goals count" },
   ])}
   <div class="grid">
     ${card("Correct a day", "", form)}

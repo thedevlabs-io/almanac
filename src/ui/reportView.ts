@@ -90,6 +90,9 @@ export function caveatTexts(report: Report, settings: Settings): string[] {
     ...(report.unassigned !== 0
       ? [`${signedDuration(report.unassigned)} by hand has no repository, so it belongs to no client and is not in here.`]
       : []),
+    ...(report.leftOut !== 0
+      ? [`${signedDuration(report.leftOut)} by hand is for a whole repository, so a report on its folders leaves it out.`]
+      : []),
     ...(settings.trackProjects && settings.concurrentProjects
       ? ["Each repository is timed in its own window, so two clients can both have the same hour."]
       : []),

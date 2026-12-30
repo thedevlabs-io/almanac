@@ -165,3 +165,28 @@ test("a field cannot start a new row or column", () => {
     assert.match(csvText(name), /^".*"$/s);
   }
 });
+
+test("half a cent is billed as a whole one", () => {
+  const cents = (seconds: number, rate: number): (number | undefined)[] =>
+    buildReport({ "2026-08-01": day("2026-08-01", work("acme", seconds)) }, [], days_("2026-08-01"), billing({ rates: { acme: rate } })).rows.map(
+      (row) => row.cents
+    );
+  assert.deepEqual(cents(900, 0.58), [15]);
+  assert.deepEqual(cents(3600, 100), [10000]);
+});
+
+test("a report on folders says what it leaves out", () => {
+  const days = { "2026-08-01": day("2026-08-01", work("acme", 3600, "api"), work("orbit", 60)) };
+  const hand = [byHand("2026-08-01", 1800, "acme"), byHand("2026-08-01", 60, "orbit")];
+  const built = (filter: string[]) => buildReport(days, hand, days_("2026-08-01"), billing(), filter);
+  assert.equal(built(["acme/api"]).leftOut, 1800);
+  assert.equal(built(["acme"]).leftOut, 0);
+  assert.equal(built([]).leftOut, 0);
+});
+
+test("a sign after a semicolon or a line break starts no formula either", () => {
+  assert.equal(csvText("Acme;=1"), "\"Acme;'=1\"");
+  assert.equal(csvText("Acme; +1"), "\"Acme;' +1\"");
+  assert.equal(csvText("Acme\n=1"), "\"Acme\n'=1\"");
+  assert.equal(csvText("Acme; one"), '"Acme; one"');
+});

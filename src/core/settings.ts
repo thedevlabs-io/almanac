@@ -48,7 +48,7 @@ export function cleanSettings(get: Get): Settings {
     trackGitCommits: flag("trackGitCommits", true),
     statusBar: flag("statusBar.enabled", true),
     streakMinMinutes: numberIn(get("streak.minMinutes"), 1, 240, 5),
-    retentionDays: Math.floor(numberIn(get("retentionDays"), 1, 3650, DEFAULT_RETENTION_DAYS)),
+    retentionDays: retentionFrom(get("retentionDays")),
     goals: {
       dailySeconds: numberIn(get("goals.dailyHours"), 0, 24, 0) * 3600,
       weeklySeconds: numberIn(get("goals.weeklyHours"), 0, 168, 0) * 3600,
@@ -66,6 +66,15 @@ export function cleanSettings(get: Get): Settings {
       rounding: ROUNDINGS.find((each): each is Rounding => each === rounding) ?? "none",
     },
   };
+}
+
+/**
+ * Nothing below a day is a wish for fewer days. Somebody who sets 0 may well mean
+ * "for ever", and 1.x read it as the default too, so it must not delete anything.
+ */
+function retentionFrom(value: unknown): number {
+  const days = numberIn(value, 0, 3650, DEFAULT_RETENTION_DAYS);
+  return days < 1 ? DEFAULT_RETENTION_DAYS : Math.floor(days);
 }
 
 /** The number, kept within its limits, or the fallback when it is not a number at all. */

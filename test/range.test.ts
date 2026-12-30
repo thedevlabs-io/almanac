@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { daysBetween, weekdayOf } from "../src/core/day";
+import { daysBetween, shift, weekdayOf } from "../src/core/day";
 import { parseRange, rangeBefore, resolveRange, stepRange, type RangeChoice } from "../src/core/range";
 
 // A Wednesday.
@@ -49,8 +49,8 @@ test("stepping back and forward comes back to the same days, and stops at today"
     const again = resolveRange(stepRange(back, TODAY, 1), TODAY);
     assert.deepEqual([again.from, again.to], [start.from, start.to]);
   }
-  const now: RangeChoice = { kind: "month", anchor: TODAY };
-  assert.equal(stepRange(now, TODAY, 1), now);
+  assert.deepEqual(stepRange({ kind: "month", anchor: TODAY }, TODAY, 1), { kind: "month" });
+  assert.deepEqual(stepRange({ kind: "week", anchor: shift(TODAY, -7) }, TODAY, 1), { kind: "week" });
 });
 
 test("a range that is not over is held against the same days before it", () => {
@@ -63,8 +63,14 @@ test("a range that is not over is held against the same days before it", () => {
 });
 
 test("a range from a webview is checked before it is used", () => {
-  assert.deepEqual(parseRange({ kind: "week" }, TODAY), { kind: "week", anchor: TODAY });
+  assert.deepEqual(parseRange({ kind: "week" }), { kind: "week" });
   for (const value of [null, "week", {}, { kind: "decade" }, { kind: "custom", from: "x", to: TODAY }, { kind: "custom" }]) {
-    assert.equal(parseRange(value, TODAY), undefined);
+    assert.equal(parseRange(value), undefined);
   }
+});
+
+test("the current week without a day in it moves on at midnight", () => {
+  const sunday = resolveRange({ kind: "week" }, "2026-12-27");
+  const monday = resolveRange({ kind: "week" }, "2026-12-28");
+  assert.deepEqual([sunday.from, sunday.to, monday.from], ["2026-12-21", "2026-12-27", "2026-12-28"]);
 });

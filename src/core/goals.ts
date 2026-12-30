@@ -1,8 +1,7 @@
-import { countedSeconds, correctedSeconds } from "./corrections";
+import { countedBetween, countedSeconds } from "./corrections";
 import { daysIn, shift, startOfWeek, weekdayOf, type DayKey } from "./day";
 import type { Correction } from "./extras";
 import { dayIn, type Days } from "./record";
-import { sumOf } from "./maps";
 import { firstDay } from "./stats";
 
 export interface Goals {
@@ -45,9 +44,7 @@ export function dailyProgress(days: Days, corrections: Correction[], goals: Goal
 /** The whole week `date` is in, Monday first. */
 export function weeklyProgress(days: Days, corrections: Correction[], goals: Goals, date: DayKey): Progress | undefined {
   const from = startOfWeek(date);
-  const to = shift(from, 6);
-  const tracked = sumOf(daysIn(from, to).map((day) => dayIn(days, day).activeSeconds));
-  return progress(Math.max(0, tracked + correctedSeconds(corrections, from, to)), goals.weeklySeconds);
+  return progress(countedBetween(days, corrections, from, shift(from, 6)), goals.weeklySeconds);
 }
 
 /**

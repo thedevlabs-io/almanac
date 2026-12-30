@@ -127,6 +127,8 @@ export interface Report {
   unrated: string[];
   /** Corrections for a day as a whole, which belong to no client and are not in here. */
   unassigned: number;
+  /** Corrections for a chosen repository that a choice of its folders leaves out: they name no folder. */
+  leftOut: number;
 }
 
 export function buildReport(
@@ -142,6 +144,7 @@ export function buildReport(
     byDate.set(correction.date, [...(byDate.get(correction.date) ?? []), correction]);
   }
   let unassigned = 0;
+  let leftOut = 0;
 
   for (const date of daysIn(range.from, range.to)) {
     const perClient = new Map<string, { tracked: number; corrected: number; repos: Tally }>();
@@ -171,6 +174,8 @@ export function buildReport(
         const entry = entryFor(repo);
         entry.corrected += seconds;
         add(entry.repos, repo, Math.max(seconds, 1));
+      } else if (filter.some((key) => key.startsWith(`${repo}/`))) {
+        leftOut += seconds;
       }
     }
     for (const [client, entry] of [...perClient].sort(([a], [b]) => a.localeCompare(b))) {
@@ -184,7 +189,7 @@ export function buildReport(
         corrected: entry.corrected,
         billable,
         // To the cent per row, so that the rows of an invoice add up to its total.
-        ...(rate === undefined ? {} : { cents: Math.round((billable / 3600) * rate * 100) }),
+        ...(rate === undefined ? {} : { cents: toCents((billable / 3600) * rate) }),
       });
     }
   }
@@ -204,7 +209,13 @@ export function buildReport(
     ...(rated.length > 0 ? { cents: sumOf(rated.map((client) => client.cents ?? 0)) } : {}),
     unrated: clients.filter((client) => client.cents === undefined).map(({ client }) => client),
     unassigned,
+    leftOut,
   };
+}
+
+/** Half a cent rounds up. 0.145 is a little less than that in binary, so the error is cut off first. */
+function toCents(money: number): number {
+  return Math.round(Number((money * 100).toPrecision(12)));
 }
 
 /** A rate of zero is a rate: work done for free is still on the invoice. */

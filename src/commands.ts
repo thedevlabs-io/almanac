@@ -19,7 +19,7 @@ export function registerCommands(app: App): void {
   const commands: Record<string, (argument?: unknown) => unknown> = {
     "almanac.open": () => Dashboard.show(app),
     "almanac.today": () => vscode.commands.executeCommand(`${TodayProvider.id}.focus`),
-    "almanac.review": () => Dashboard.show(app, "review"),
+    "almanac.review": () => Dashboard.show(app, "review", { kind: "week" }),
     "almanac.correct": () => Dashboard.show(app, "corrections"),
     "almanac.report": () => ReportPanel.show(app),
     "almanac.exportCsv": () => ReportPanel.show(app).exportCsv(),

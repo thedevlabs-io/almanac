@@ -6,7 +6,12 @@
   const sizes = document.getElementById("sizes");
   const tip = document.getElementById("tip");
   const live = document.getElementById("live");
-  const send = (type, value) => vscode.postMessage({ type, value });
+  /** Until when a new version of the page counts as the answer to something the reader did. */
+  let askedUntil = 0;
+  const send = (type, value) => {
+    askedUntil = Date.now() + 1000;
+    vscode.postMessage({ type, value });
+  };
 
   /** A way to find the same control again in the next version of the page. */
   function nameOf(element) {
@@ -41,7 +46,9 @@
    * had typed, which boxes were open and how far they had scrolled.
    */
   function show({ body, css, reset }) {
-    const focused = nameOf(document.activeElement);
+    const active = document.activeElement;
+    const focused = nameOf(active);
+    const caret = !reset && active.type === "text" ? [active.selectionStart, active.selectionEnd] : undefined;
     const typed = reset
       ? []
       : [...root.querySelectorAll("form[data-form] input")]
@@ -75,7 +82,9 @@
     else toTheEnd();
     if (problem && root.querySelector(".problem")) root.querySelector(".problem").textContent = problem;
     prepareRoving();
-    find(focused)?.focus({ preventScroll: true });
+    const again = find(focused);
+    again?.focus({ preventScroll: true });
+    if (caret && again?.type === "text") again.setSelectionRange(...caret);
     document.scrollingElement.scrollTop = page;
     const opened = root.querySelector(".card.day");
     if (opened && opened.querySelector("h2").textContent !== day) opened.scrollIntoView({ block: "nearest" });
@@ -83,6 +92,26 @@
     const now = root.querySelector(".covers")?.textContent;
     if (now && now !== covers) live.textContent = now;
   }
+
+  /**
+   * A half typed date reads as empty, so it cannot be put back after a redraw.
+   * A page that comes by itself waits until the reader leaves the field.
+   */
+  let held;
+  const isTyping = () => root.contains(document.activeElement) && ["date", "number"].includes(document.activeElement.type);
+
+  function arrived(page) {
+    held = isTyping() && !page.reset && Date.now() > askedUntil ? page : undefined;
+    if (held) return;
+    askedUntil = 0;
+    show(page);
+  }
+
+  root.addEventListener("focusout", () =>
+    window.setTimeout(() => {
+      if (held && !isTyping()) arrived(held);
+    })
+  );
 
   /** A calendar opens at today, which is its right end. */
   function toTheEnd() {
@@ -110,8 +139,13 @@
     }
   });
 
+  /** A second press before the answer to the first would save the same thing twice. */
+  let answeredBy = 0;
+
   root.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (Date.now() < answeredBy) return;
+    answeredBy = Date.now() + 1000;
     send(event.target.dataset.form, Object.fromEntries(new FormData(event.target)));
   });
 
@@ -173,8 +207,10 @@
 
   window.addEventListener("message", ({ data }) => {
     if (data?.type === "view") {
-      show(data);
+      if (data.reset) answeredBy = 0;
+      arrived(data);
     } else if (data?.type === "problem") {
+      answeredBy = 0;
       const problem = root.querySelector(".problem");
       if (problem) problem.textContent = data.text;
     }

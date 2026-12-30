@@ -21,9 +21,13 @@ import {
 export const RANGE_KINDS = ["week", "month", "year", "custom"] as const;
 export type RangeKind = (typeof RANGE_KINDS)[number];
 
-/** What a person picked. `anchor` is any day inside a week or month, and the last day of a year. */
+/**
+ * What a person picked. `anchor` is any day inside a week or month, and the last
+ * day of a year. Without one it is the range that holds today, whenever that is,
+ * so a window left open over Sunday night shows the new week on Monday.
+ */
 export type RangeChoice =
-  | { kind: "week" | "month" | "year"; anchor: DayKey }
+  | { kind: "week" | "month" | "year"; anchor?: DayKey }
   | { kind: "custom"; from: DayKey; to: DayKey };
 
 export interface DateRange {
@@ -65,7 +69,7 @@ function bounds(choice: RangeChoice, today: DayKey): [DayKey, DayKey] {
     const from = first > to ? to : first;
     return [daysBetween(from, to) >= LONGEST_CUSTOM ? shift(to, 1 - LONGEST_CUSTOM) : from, to];
   }
-  const anchor = choice.anchor > today ? today : choice.anchor;
+  const anchor = choice.anchor === undefined || choice.anchor > today ? today : choice.anchor;
   switch (choice.kind) {
     case "week": {
       const from = startOfWeek(anchor);
@@ -98,6 +102,11 @@ function labelFor(kind: RangeKind, from: DayKey, to: DayKey, end: DayKey, today:
 
 /** The range before (-1) or after (1). Never past the one holding today. */
 export function stepRange(choice: RangeChoice, today: DayKey, direction: -1 | 1): RangeChoice {
+  const next = stepped(choice, today, direction);
+  return next.kind !== "custom" && resolveRange(next, today).current ? { kind: next.kind } : next;
+}
+
+function stepped(choice: RangeChoice, today: DayKey, direction: -1 | 1): RangeChoice {
   const { from, to, end } = resolveRange(choice, today);
   if (direction === 1 && end >= today) {
     return choice;
@@ -141,7 +150,7 @@ export function rangeBefore(range: DateRange): { from: DayKey; to: DayKey; label
 }
 
 /** Reads a choice out of a webview message, which is not to be trusted. */
-export function parseRange(value: unknown, today: DayKey): RangeChoice | undefined {
+export function parseRange(value: unknown): RangeChoice | undefined {
   if (typeof value !== "object" || value === null) {
     return undefined;
   }
@@ -149,5 +158,5 @@ export function parseRange(value: unknown, today: DayKey): RangeChoice | undefin
   if (kind === "custom") {
     return isDayKey(from) && isDayKey(to) ? { kind, from, to } : undefined;
   }
-  return kind === "week" || kind === "month" || kind === "year" ? { kind, anchor: today } : undefined;
+  return kind === "week" || kind === "month" || kind === "year" ? { kind } : undefined;
 }

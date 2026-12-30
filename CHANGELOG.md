@@ -48,7 +48,12 @@ and commands carry over.
 - The last seconds of a window that closes while another one is writing are no
   longer lost.
 - A name that starts with a line break, a blank or a full width sign can no
-  longer run as a formula in a CSV.
+  longer run as a formula in a CSV. Nor can what follows a semicolon.
+- An `almanac.retentionDays` of 0 means the default, as in 1.x, and deletes
+  nothing. It is now one setting for the computer, so a repository you open
+  cannot change it.
+- Half a cent rounds up, also where the computer's own arithmetic falls just
+  short of it.
 - Repositories and languages with names such as `constructor` or `__proto__` are
   counted like any other.
 

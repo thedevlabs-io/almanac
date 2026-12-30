@@ -193,7 +193,12 @@ export function weekGrid({ rows }: WeekHours): string {
           )
           .join("")}<td class="number">${duration(sumOf(row))}</td></tr>`
     )
-    .join("")}</tbody></table></div>${legend(scale, "hour")}`;
+    .join("")}</tbody></table></div>${legend(scale, "hour")}${asTable(
+    ["Hour", ...WEEKDAYS],
+    Array.from({ length: 24 }, (_, hour) => hour)
+      .filter((hour) => rows.some((row) => (row[hour] ?? 0) > 0))
+      .map((hour) => [hourSpan(hour), ...rows.map((row) => duration(row[hour] ?? 0))])
+  )}`;
 }
 
 /** Two bars per name, this range above the one before it, on one scale. */

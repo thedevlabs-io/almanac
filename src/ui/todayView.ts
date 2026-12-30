@@ -119,9 +119,10 @@ function goals({ days, corrections, settings, today }: TodayState, sizes: Sizes)
           weekly.share
         )}<p class="muted">${left(weekly)}</p></div>`
       : ""
-  }<div class="actions">${button("Change goals", "open", { value: "setGoals", tone: "plain" })}${button(
-    off ? "Not a day off" : "Take today off",
-    "dayOff",
-    { value: today, tone: "plain" }
-  )}</div>`;
+  }<div class="actions">${button("Change goals", "open", { value: "setGoals", tone: "plain" })}${
+    // A weekday off is a setting for every week, so today alone cannot undo it.
+    off && !goal.datesOff.has(today)
+      ? ""
+      : button(off ? "Not a day off" : "Take today off", "dayOff", { value: today, tone: "plain" })
+  }</div>`;
 }

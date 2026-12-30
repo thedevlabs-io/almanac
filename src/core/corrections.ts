@@ -1,4 +1,4 @@
-import { isDayKey, type DayKey } from "./day";
+import { daysIn, isDayKey, type DayKey } from "./day";
 import { cleanText, MAX_CORRECTION_SECONDS, MAX_NAME, MAX_NOTE, type Correction } from "./extras";
 import { duration } from "./format";
 import { own, sumOf } from "./maps";
@@ -23,6 +23,14 @@ export function correctedSeconds(corrections: Correction[], from: DayKey, to: Da
 /** Tracked time and corrections of one day together. Never below zero. */
 export function countedSeconds(days: Days, corrections: Correction[], date: DayKey): number {
   return Math.max(0, dayIn(days, date).activeSeconds + correctedSeconds(corrections, date, date));
+}
+
+/**
+ * The same over several days, each kept from going below zero by itself. Too
+ * much taken from one day must not eat another day's time.
+ */
+export function countedBetween(days: Days, corrections: Correction[], from: DayKey, to: DayKey): number {
+  return sumOf(daysIn(from, to).map((date) => countedSeconds(days, corrections, date)));
 }
 
 export type CorrectionInput = {

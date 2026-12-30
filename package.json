@@ -294,6 +294,7 @@
         },
         "almanac.retentionDays": {
           "type": "number",
+          "scope": "application",
           "default": 730,
           "minimum": 30,
           "maximum": 3650,

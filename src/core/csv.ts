@@ -7,10 +7,12 @@ import type { Report } from "./report";
  * A spreadsheet runs a field that starts with one of these as a formula, and a
  * client or repository name is not under our control. An apostrophe in front
  * makes it text. Leading blanks are skipped by some spreadsheets, and the wide
- * forms are read like the plain ones by others, so both count as a start.
+ * forms are read like the plain ones by others, so both count as a start. So
+ * does what follows a semicolon: where the comma is the decimal sign, that is
+ * where a cell ends, quotes or not.
  */
 export function csvText(value: string): string {
-  const safe = /^[\s\p{Cc}]*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]|^[\t\r\n]/u.test(value) ? `'${value}` : value;
+  const safe = value.replace(/(^|[;\t\r\n])([\s\p{Cc}]*(?=[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]))|^(?=[\t\r\n])/gu, "$1'$2");
   return /[",;\t\r\n']/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 

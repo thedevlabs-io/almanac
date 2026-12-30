@@ -67,7 +67,9 @@ test("settings that break their schema fall back, and can never delete history",
   assert.deepEqual([...goals.weekdaysOff], [6]);
   assert.deepEqual([...goals.datesOff], ["2026-12-25"]);
   assert.deepEqual(billing, { clients: { acme: "Acme" }, rates: { Acme: 90 }, currency: "EUR", rounding: "none" });
-  assert.equal(settingsWith({ retentionDays: Number.NaN }).retentionDays, 730);
+  for (const value of [Number.NaN, 0, -5, 0.5]) {
+    assert.equal(settingsWith({ retentionDays: value }).retentionDays, 730, String(value));
+  }
 });
 
 test("the defaults here are the defaults in package.json", async () => {
