@@ -1,138 +1,62 @@
 # AGENTS.md
 
-## What this is
+Almanac is a VS Code extension (`thedevlabs-io.almanac`) that shows how somebody works: time, repositories, languages, hours, goals and client reports. Two promises come before every feature: the numbers are **honest**, and the data **never leaves the computer**.
 
-Almanac is a VS Code extension (publisher `thedevlabs-io`) that tracks how you
-work: active time, streaks, languages, repositories, hours, and shows it as
-heatmaps in a dashboard. The defining constraints are that the numbers are
-**honest** and the data **never leaves the machine**.
+This repository is public. Keep real client names, private project names, personal addresses and local paths out of code, tests, pictures and commits.
 
-## Architecture
-
-Bundled by esbuild into a single CJS file. Tests live in `test/`, never beside
-the source. `core/` has no `vscode` import, so every number is unit-testable.
+## Layout
 
 ```
-src/
-  core/                 pure logic, no vscode import
-    types.ts            DayRecord, Database, Tick: the aggregate shape
-    day.ts              local calendar-day keys and arithmetic
-    presence.ts         the rule deciding whether a moment counts as work
-    project.ts          repository attribution and the folder tree
-    record.ts           folding ticks and counters into a day
-    migrate.ts          reads any database Almanac has ever written
-    streaks.ts          current/longest streak arithmetic
-    aggregate.ts        rollups: heat levels, languages, repositories, punchcard
-    milestones.ts       milestone tracks
-    composition.ts      typed against block, never attributed to a tool
-    format.ts           durations, plurals, language display names
-    report.ts           client rollups, rounding, CSV
-    dashboardModel.ts   the exact view model the dashboard renders
-  storage/
-    store.ts            activity.json in globalStorage; queued, atomic writes
-  tracking/
-    settings.ts         cached configuration
-    signals.ts          what counts as a person being present
-    projects.ts         filesystem probe for the repository root, cached
-    tracker.ts          runs the clock, credits ticks to the day
-    git.ts              commit counts via the built-in Git extension, guarded
-  ui/
-    brand.ts            GENERATED from the design-system submodule; do not edit
-    panel.ts            webview font URIs, and the theme taken from VS Code
-    style.ts            shared stylesheet: editor surfaces, brand identity
-    webview.ts          nonce, CSP, JSON embedding
-    dashboard.ts        the dashboard panel
-    dashboardHtml.ts    its markup
-    report.ts           the report panel
-    reportHtml.ts       its markup
-    statusBar.ts        streak, today's time, and why the clock is or is not running
-    onboarding.ts       the first-run walkthrough
-  extension.ts          activation and commands only
+src/core/       every rule and every number, without VS Code, Node or DOM imports
+  presence      what a tracked minute is, and the words for why the clock runs or not
+  record read   a day of activity.json, how days combine, and how any old file is read
+  extras        what 1.x has no place for: imports and corrections
+  transfer      export, import, and how a merge avoids counting twice
+  range goals corrections stats review report csv settings
+src/storage/    the two files, the lock, and the merge between windows
+src/tracking/   VS Code's events turned into signals, and the tick that credits time
+src/ui/         *View.ts makes HTML from plain data. screen.ts and panels.ts connect it to VS Code
+media/          panel.css and panel.js are the only style and script of every screen
+test/           unit tests. fixtures/ was written by released 1.x code
+scripts/        smoke test, previews, pictures, fixtures
 ```
 
-### The three rules that matter
+## Rules
 
-1. **Honesty.** `presence.ts` is the whole definition of a tracked minute:
-   the window is focused, and something happened in it inside the idle window.
-   Do not add a path that credits time without both.
+1. **Honesty.** `presence.ts` defines a tracked minute: the window has focus, and a person did something in it within the idle time. Nothing else may credit a day.
+   - A signal is `human` only when software cannot produce it. Everything else is `machine`: it extends a clock for `MACHINE_GRACE_WINDOWS` idle windows after the last human signal, and never starts one.
+   - `window.state.active` starts as true in every new window, so it is not believed until a person was seen, or `ACTIVE_SETTLE_MS` passed.
+   - An interval longer than `SUSPEND_MS` is dropped whole. The computer slept.
+   - Every figure on a screen says which days it covers. Tracked time and time added by hand are never one number without saying so.
+2. **Privacy.** No network code, ever. Totals per day, never events. No file names, contents, full paths or terminal output. Distinct files are counted with a set in memory.
+3. **No lost history.**
+   - `activity.json` keeps the format of 1.x (version 2). A 1.x window sets a file with a higher version aside and erases fields it does not know, so new kinds of data go in `almanac-2.json`.
+   - Several windows share the files. A window holds only what it has not written, and adds that to the file under the lock. Never write a whole state from memory.
+   - Every field of a day only grows. `commits` is read whole from Git, so the larger reading wins.
+   - A file that cannot be read is set aside, never written over. A copy is made before the first 2.0 write and before every import.
+   - Days are the same work only when every hour, language, kind and folder agrees. Totals alone say nothing.
+4. **Explain it.** `explain` in `presence.ts` must always agree with what is credited. A test checks it.
+5. **Ids are fixed.** The extension id, command ids and setting ids are in use. Add, do not rename.
 
-   Signals have two sources, and the distinction is *not* the tier system the
-   rewrite removed. The old design ranked signals by how much they resembled a
-   keystroke in a text editor, so terminal work could never open the clock at
-   all. The human tier is now `window.state.active`, VS Code's own
-   recent-interaction flag, which sees a keydown or mousedown anywhere in the
-   window, the terminal and the settings editor included, plus editor
-   selections whose `kind` is `Keyboard` or `Mouse`. A webview is a separate
-   document and its input does not reach the flag, so reading in the Simple
-   Browser is not counted; that is the honest side to err on.
+## The look
 
-   The flag starts true when a window opens and drops only after 70 to 100
-   seconds without input, so `signals.ts` distrusts it until a person is
-   proven present another way or `ACTIVE_SETTLE_MS` has passed. Without that,
-   a window restored at login credits the whole idle window to nobody.
+The panels follow **The Dev Labs design** and not the editor's theme: its colours, controls, Geist fonts and flask mark. The maintainer decided this in 2.0. `test/look.test.ts` holds the colours and their contrast.
 
-   Everything else is `machine`: command output, a watch task restarting, an
-   agent editing an open file, a debugger landing on a frame. Machine evidence
-   extends a clock a person opened, for at most `MACHINE_GRACE_WINDOWS` idle
-   windows, and can never open one. Do not promote a machine signal to human
-   without being able to say what makes it impossible for software to produce.
+- Light or dark comes from the class VS Code puts on the body, never from the operating system.
+- High contrast uses the editor's own colours and borders. That is for access, and stays.
+- Text on orange is `#0e0e10`. One orange button per area. Charts use orange and neutrals only.
+- Colour is never the only sign. Charts have a table, a legend with real values, and a label for a screen reader.
+- Everything works by keyboard, at 220 pixels wide, and with motion turned off.
 
-   `creditFor` caps a tick at `TICK_MS` and drops intervals longer than
-   `SUSPEND_MS` entirely, so a sleeping laptop cannot bank hours on wake.
+Webview rules: the policy has no `unsafe-inline`, so there are no `style` attributes. A size that depends on data goes through `Sizes`. All text goes through `esc`. A message from a webview is untrusted, and can only run a command that `OPENS` names.
 
-   Several windows are several extension hosts sharing one `activity.json`.
-   `storage/store.ts` keeps only this window's unwritten delta and merges it
-   onto the file under a lock at write time, so a window can never overwrite
-   another's minutes. Do not reintroduce a load-once, write-whole store. Every
-   field of a `DayRecord` must stay an additive counter, or `mergeDay` needs a
-   rule for it; `commits` is the one exception and merges by max.
+## Working on it
 
-2. **Privacy.** Almanac has no network code and must never gain any. Store
-   aggregates, never events. Never record file names, paths or contents.
-   `tracker.noteFile` keeps a per-day `Set` in memory only, to count distinct
-   files without storing anything identifying. Terminal output is subscribed to
-   for the fact that it arrived and is never inspected. What `project.ts` stores
-   is a repository folder name plus a path relative to the repository root,
-   gated behind `almanac.trackProjects`.
-
-3. **Branding without hijacking.** `design-system/` is a submodule, the same
-   one the website, learning portal and community apps use. `src/ui/brand.ts` is
-   generated from it by `npm run tokens` and must never be hand edited; a brand
-   change is a submodule bump plus a regenerate, so Almanac cannot drift from
-   the other three.
-
-   Surfaces stay on `var(--vscode-*)`. Backgrounds, foregrounds and borders
-   belong to the theme the user chose, high contrast included, and a panel that
-   overrides them looks broken inside the editor. The brand supplies accent,
-   type, radius and spacing.
-
-   Light and dark come from `vscode.window.activeColorTheme.kind`, never from
-   `prefers-color-scheme`. `tokens.css` falls back to the OS when nothing says
-   otherwise, and inside an editor that is wrong: a dark VS Code on a light
-   machine would get a light-theme accent.
-
-4. **Explicability.** A tracker that miscounts silently is worse than one that
-   miscounts loudly. `presence.explain` and the `almanac.why` command exist so a
-   user can always find out what the clock thinks, and the dashboard's signal
-   breakdown exists so they can check it against a day they remember.
-
-## Conventions specific to this repo
-
-- **No runtime dependencies**, only dev tooling.
-- Comments earn their place: a non-obvious *why*, an invariant, or a boundary.
-- Webview markup lives in its own `*Html.ts`, never inline with panel behaviour.
-- **No inline `style` attributes in a webview.** The CSP has no `'unsafe-inline'`,
-  and a nonce covers `<style>` elements only, never attributes. Anything varying
-  with data goes through `DynamicStyles` into the nonced stylesheet; anything
-  fixed goes into `style.ts`.
-- No em dashes anywhere, including comments and docs.
-- `npm run lint` and `npm test` must pass; `vscode:prepublish` runs both.
-
-## User preference
-
-- Never commit to main. Build first (`npm run build`), verify the extension
-  works, then push a feature branch and open a PR.
-- Always review changes before committing with a sub agent, for skeptical eyes.
-- Push back on requests outside the scope or purpose of the extension.
-- Document all changes: what changed, why, and the impact. Keep the changelog
-  current.
+- `npm test` runs the type check and the unit tests. `npm run lint`, `npm run smoke` and `npm audit` must pass too.
+- `npm run preview` writes every screen to `dist/preview`, in dark, light and both high contrast themes, with invented data. Serve the repository root over HTTP and look at them after any change to a screen.
+- `npm run pictures` draws the icon and the walkthrough again. It needs Chrome.
+- No dependencies at run time.
+- Comments say why, or what must stay true. No em dashes anywhere.
+- Never commit to `main`. Use a branch and a pull request, and update the changelog.
+- Before a pull request, have a sub agent read the diff with a skeptical eye, and fix what is real.
+- Push back on what does not belong in this extension.

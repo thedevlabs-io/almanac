@@ -4,6 +4,59 @@ All notable changes to Almanac are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Almanac follows
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0]
+
+Almanac is rewritten: tracking, storage and every screen. Your history, settings
+and commands carry over.
+
+### Added
+
+- **Today**, a view in the sidebar: today's time, this repository, your goals,
+  and why the clock is running or stopped.
+- **Goals** for a day and for a week, and **days off** by weekday or by date. A
+  streak steps over a day off.
+- **Review**: a week, a month or any range against the one before it, by
+  repository, language and time of day. A range that is not over is compared
+  with the same days.
+- **Date ranges** on every screen: week, month, 52 weeks or your own dates. 1.x
+  dropped ranges because a figure did not say what it covered. Now every one does.
+- **Corrections**: time added or removed by hand, with a note. They are stored
+  and shown apart from tracked time, which is never edited. Goals and client
+  reports count both.
+- **Hourly rates** and amounts in client reports, a currency, and a report saved
+  as one page to print.
+- **Import** of an export, with a preview first and a backup before it writes.
+  Merge or replace. Importing the same file twice counts nothing twice.
+
+### Changed
+
+- Every screen follows The Dev Labs design, in light and dark, instead of the
+  editor's theme. High contrast themes keep the editor's own colours. The icon
+  is drawn again to match.
+- The CSV has four more columns after the ones of 1.x: `by_hand_hours`, `rate`,
+  `amount` and `currency`.
+- An export also holds corrections and imports. 1.x can still read its tracked
+  days.
+- `activity.json` keeps the format of 1.x, so windows with both versions can be
+  open at once. Before 2.0 first writes to it, it keeps a copy as
+  `activity.before-2.0.json`. Corrections and imports are in `almanac-2.json`.
+- **Delete all tracked data** also deletes the copies Almanac made.
+- A file from 0.x keeps its count of pasted characters, which 1.x read as zero.
+
+### Fixed
+
+- The last seconds of a window that closes while another one is writing are no
+  longer lost.
+- A name that starts with a line break, a blank or a full width sign can no
+  longer run as a formula in a CSV.
+- Repositories and languages with names such as `constructor` or `__proto__` are
+  counted like any other.
+
+### Removed
+
+- Milestones, and typed against pasted text. Neither said anything you could act
+  on. What 1.x stored for them stays in the file.
+
 ## [1.5.1]
 
 ### Added
@@ -194,8 +247,7 @@ The heatmap was hard to read. Three bugs and a missing idea.
 
 ### Added
 
-- **The Dev Labs design system**, consumed as a git submodule the same way the
-  website, learning portal and community apps consume it. `npm run tokens`
+- **The Dev Labs design system**, consumed as a git submodule. `npm run tokens`
   regenerates `src/ui/brand.ts` from `design-system/design-tokens.json` and
   copies the brand webfonts into `media/fonts/`, so a brand change is a
   submodule bump rather than a hand edit.
