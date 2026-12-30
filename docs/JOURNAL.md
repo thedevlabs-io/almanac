@@ -49,11 +49,26 @@ What the code cannot show by itself.
   here in full, hour by hour. The first version compared only totals, and the
   second one also compared days between files that had ids. Both took a second
   computer used in the same hour for this one, and lost its time. Now ids decide
-  where there are any, and only several equal days, a copied history, overrule
-  them. A test sends files between three computers at random. `#decision` `#import`
+  where there are any. A computer that was set up from a copy of another shares
+  its first days with it: those count once, up to the day the two went apart,
+  and all after it is added. That day is stored with the source, because the
+  shared days are deleted one day. A test sends files between three computers at
+  random. `#decision` `#import`
 - `src/storage/store.ts` - replacing and deleting change two files, and a crash
   between the two could have counted a history twice. The change is written down
-  first and finished by whoever looks next. `#storage`
+  first and finished by whoever looks next. All of it is on the disk before
+  anything is renamed, so a full disk changes nothing. `#storage`
+- `src/core/report.ts` - a client's amount is its whole time at its rate,
+  rounded once. The sum of rounded days was a few cents off what the client
+  works out, and an invoice has to survive that. The days say when they do not
+  add up, and the CSV places its cents, since a spreadsheet will add them.
+  `#decision`
+- `src/tracking/signals.ts` - the window is asked something on every tick, and
+  one that did not answer has no focus. The extension host of a browser tab or a
+  remote window lives on after the connection is gone and keeps the last state
+  it was told, so it counted for hours. The older rules did not catch it: it is
+  the flag that says "in use" which froze. The smoke test cuts a window off.
+  `#tracking` `#decision`
 - `src/core/range.ts` - ranges are back. 1.3.0 removed them because "average
   day" changed its meaning in silence. A range cannot be made without its label
   now, and every screen prints it. `#decision`
