@@ -1,0 +1,39 @@
+import { hoursDecimal } from "./format";
+import type { Report } from "./report";
+
+/**
+ * One CSV field of text.
+ *
+ * A spreadsheet runs a field that starts with one of these as a formula, and a
+ * client or repository name is not under our control. An apostrophe in front
+ * makes it text. Leading blanks are skipped by some spreadsheets, and the wide
+ * forms are read like the plain ones by others, so both count as a start.
+ */
+export function csvText(value: string): string {
+  const safe = /^[\s\p{Cc}]*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]|^[\t\r\n]/u.test(value) ? `'${value}` : value;
+  return /[",;\t\r\n']/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+/** The first five columns are those of 1.x, in the same order, so a sheet built on them still works. */
+export function reportCsv(report: Report): string {
+  const lines = ["date,client,repositories,tracked_hours,billable_hours,by_hand_hours,rate,amount,currency"];
+  const rates = new Map(report.clients.map(({ client, rate }) => [client, rate]));
+  for (const row of report.rows) {
+    const rate = rates.get(row.client);
+    lines.push(
+      [
+        row.date,
+        csvText(row.client),
+        csvText(row.repos.join(" ")),
+        hoursDecimal(row.tracked),
+        hoursDecimal(row.billable),
+        // A number we made ourselves, so its minus sign is safe to leave bare.
+        (row.corrected / 3600).toFixed(2),
+        rate === undefined ? "" : rate.toFixed(2),
+        row.cents === undefined ? "" : (row.cents / 100).toFixed(2),
+        rate === undefined ? "" : csvText(report.currency),
+      ].join(",")
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}

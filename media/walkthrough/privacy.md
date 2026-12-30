@@ -1,19 +1,15 @@
-## One local file, no network
+## Two files, on your disk
 
-Almanac has no network code. There is no account, no sync, no telemetry, and the
-dashboard's content security policy has no `connect-src`, so the panel cannot
-make a request even if some future change tried to.
+Almanac has no network code and no account. It stores **totals per day**: seconds per language, repository, folder and hour, and counts of edits, saves, files, sessions and commits.
 
-Everything lives in one JSON file in VS Code's global storage for this
-extension. It holds one aggregate record per calendar day:
+It never stores
 
-- seconds worked, split by hour, language, repository and kind of activity
-- counts of edits, saves, distinct files, sessions and your own commits
-- how much text was typed against how much arrived in blocks
+- what you type, or the name of a file
+- a full path. A repository is its folder's name, and a folder is its path inside the repository
+- a list of when you did what
 
-It does not hold file names, file paths, file contents, terminal output, commit
-messages, or any record of *when* you pressed a key. A day is a total, not a
-timeline.
+`activity.json` holds what was tracked. `almanac-2.json` holds corrections and imports. An export is one readable JSON file with both, and an import shows what it would change before it writes.
 
-**Almanac: Export my data to JSON** hands you the whole file.
-**Almanac: Delete all tracked data** destroys it.
+Clients, rates and goals are VS Code settings. If you use Settings Sync, VS Code syncs them like any other setting.
+
+**Almanac: Delete all tracked data** deletes both files and every copy Almanac made of them.

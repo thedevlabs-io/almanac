@@ -1,11 +1,15 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import {
+  ACTIVE_SETTLE_MS,
   creditFor,
+  EDIT_SCROLL_MS,
   explain,
   idleWindowMs,
+  initialState,
   isActive,
   isEngaged,
+  isReading,
   MACHINE_GRACE_WINDOWS,
   projectCreditFor,
   SESSION_GAP_MS,
@@ -15,6 +19,7 @@ import {
   type PresenceState,
   type SignalKind,
   withFocus,
+  withSignal,
 } from "../src/core/presence";
 
 const IDLE = 15 * 60 * 1000;
@@ -42,7 +47,7 @@ test("the clock closes once the idle window passes", () => {
   assert.equal(isActive(state(), T + IDLE, IDLE), false);
 });
 
-// The bug this rewrite exists to fix. Every surface has to be able to open the
+// The bug that 1.0 existed to fix. Every surface has to be able to open the
 // clock on its own, with no editor keystroke preceding it.
 const KINDS: SignalKind[] = ["editor", "terminal", "debug", "task", "notebook", "tabs", "window"];
 
@@ -55,8 +60,8 @@ for (const kind of KINDS) {
 }
 
 test("a terminal-only day accumulates a full day of time", () => {
-  // Eight hours of terminal presence with no editor event at all. The previous
-  // design credited nothing after the first five minutes of this.
+  // Eight hours of terminal presence with no editor event at all. 0.x
+  // credited nothing after the first five minutes of this.
   let seconds = 0;
   let now = 0;
   let lastTick = 0;
@@ -137,35 +142,63 @@ test("the idle window is clamped to an honest range", () => {
 });
 
 test("the explanation names the actual reason", () => {
-  assert.match(explain(state(), T + 100, IDLE, false).reason, /paused/);
-  assert.match(explain(state({ focused: false }), T + 100, IDLE).reason, /not focused/);
-  assert.match(
-    explain(state({ lastSignal: 0, lastHuman: 0 }), T + 100, IDLE).reason,
-    /Nothing has happened/
-  );
-  assert.match(explain(state(), T + IDLE + 1, IDLE).reason, /idle window/);
+  assert.deepEqual(explain(state(), T + 100, { idleMs: IDLE, enabled: false }).state, "paused");
+  assert.match(explain(state({ focused: false }), T + 100, { idleMs: IDLE }).reason, /does not have focus/);
+  assert.match(explain(initialState(true), T + 100, { idleMs: IDLE }).reason, /Nothing has happened/);
+  const idle = explain(state(), T + IDLE + 1, { idleMs: IDLE });
+  assert.equal(idle.state, "stopped");
+  assert.match(idle.reason, /No activity for 15 minutes. The clock stops after 15/);
 
-  const counting = explain(state({ lastKind: "terminal" }), T + 100, IDLE);
-  assert.equal(counting.active, true);
+  const counting = explain(state({ lastKind: "terminal" }), T + 100, { idleMs: IDLE });
+  assert.equal(counting.state, "counting");
   assert.match(counting.reason, /terminal/);
 });
 
 test("the explanation says when only a machine is keeping the clock open", () => {
-  const carried = explain(
-    { focused: true, lastHuman: T, lastSignal: T + IDLE + 1, unfocusedAt: 0, lastKind: "terminal" },
-    T + IDLE + 1,
-    IDLE
-  );
-  assert.equal(carried.active, true);
-  assert.match(carried.reason, /have not touched anything/);
+  const output = (at: number): PresenceState => state({ lastSignal: at, lastKind: "terminal" });
+  const carried = explain(output(T + IDLE + 1), T + IDLE + 1, { idleMs: IDLE });
+  assert.equal(carried.state, "counting");
+  assert.match(carried.reason, /Only the terminal is active/);
 
-  const expired = explain(
-    { focused: true, lastHuman: T, lastSignal: T + GRACE + 1, unfocusedAt: 0, lastKind: "terminal" },
-    T + GRACE + 1,
-    IDLE
-  );
-  assert.equal(expired.active, false);
-  assert.match(expired.reason, /stops counting/);
+  const expired = explain(output(T + GRACE + 1), T + GRACE + 1, { idleMs: IDLE });
+  assert.equal(expired.state, "stopped");
+  assert.match(expired.reason, /stops counting 30 minutes after you last did something/);
+});
+
+test("what the explanation says and what is credited always agree", () => {
+  for (const focused of [true, false]) {
+    for (const human of [0, T]) {
+      for (const signal of [0, T, T + IDLE, T + GRACE]) {
+        for (const now of [T + 1, T + IDLE, T + IDLE + 1, T + GRACE, T + GRACE * 2]) {
+          const each = state({ focused, lastHuman: human, lastSignal: Math.max(human, signal) });
+          assert.equal(
+            explain(each, now, { idleMs: IDLE }).state === "counting",
+            creditFor(each, now, now - TICK_MS, IDLE) > 0,
+            JSON.stringify({ each, now })
+          );
+        }
+      }
+    }
+  }
+});
+
+test("a machine signal never moves the moment a person was last seen", () => {
+  const seen = withSignal(initialState(true), "editor", "human", T);
+  const later = withSignal(seen, "task", "machine", T + 5000);
+  assert.equal(later.lastHuman, T);
+  assert.equal(later.lastSignal, T + 5000);
+  assert.equal(withSignal(initialState(true), "task", "machine", T).lastHuman, 0);
+});
+
+test("a restored window's own active flag is distrusted for longer than VS Code keeps it up", () => {
+  // Two 30 second checks and a 10 second debounce, from VS Code's source.
+  assert.ok(ACTIVE_SETTLE_MS > 100 * 1000);
+});
+
+test("a viewport that moves with an edit is not somebody reading", () => {
+  assert.equal(isReading(T + EDIT_SCROLL_MS - 1, T, true), false);
+  assert.equal(isReading(T + EDIT_SCROLL_MS, T, true), true);
+  assert.equal(isReading(T + EDIT_SCROLL_MS, T, false), false, "a resized pane does not move the top line");
 });
 
 // almanac.concurrentProjects. A window you switched away from keeps its
@@ -194,11 +227,11 @@ test("project credit ignores focus, day credit does not, and both drop a suspend
 
 test("the explanation says an unfocused window still counts for its repository only when the setting is on", () => {
   const away = state({ focused: false });
-  assert.equal(explain(away, T + 100, IDLE).reason, "The VS Code window is not focused.");
-  const explained = explain(away, T + 100, IDLE, true, true);
-  assert.equal(explained.active, false);
-  assert.match(explained.reason, /repository open here still counts/);
-  assert.equal(explain(away, T + IDLE * 3, IDLE, true, true).reason, "The VS Code window is not focused.");
+  assert.equal(explain(away, T + 100, { idleMs: IDLE }).reason, "This window does not have focus.");
+  const explained = explain(away, T + 100, { idleMs: IDLE, concurrentProjects: true });
+  assert.equal(explained.state, "stopped");
+  assert.match(explained.reason, /repository still counts/);
+  assert.equal(explain(away, T + IDLE * 3, { idleMs: IDLE, concurrentProjects: true }).reason, "This window does not have focus.");
 });
 
 // The trap: the last keystroke before you switch away must not carry the
@@ -211,8 +244,8 @@ test("an unfocused window needs a signal from after focus left", () => {
   const output = { ...left, lastSignal: T + 5000 };
   assert.equal(isEngaged(output, T + 6000, IDLE), true);
   assert.equal(isEngaged(output, T + GRACE, IDLE), false);
-  assert.equal(explain(left, T + 2000, IDLE, true, true).reason, "The VS Code window is not focused.");
-  assert.match(explain(output, T + 6000, IDLE, true, true).reason, /repository open here still counts/);
+  assert.equal(explain(left, T + 2000, { idleMs: IDLE, concurrentProjects: true }).reason, "This window does not have focus.");
+  assert.match(explain(output, T + 6000, { idleMs: IDLE, concurrentProjects: true }).reason, /repository still counts/);
 });
 
 test("regaining focus keeps the moment it last left, and staying put changes nothing", () => {

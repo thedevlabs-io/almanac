@@ -1,40 +1,33 @@
 import * as vscode from "vscode";
+import type { App } from "./screen";
 
-const SEEN_KEY = "almanac.introShown";
-const WALKTHROUGH_ID = "thedevlabs-io.almanac#almanac.welcome";
+const SEEN = "almanac.introShown";
+const SEEN_2 = "almanac.whatsNew2";
 
-/** Opens the walkthrough. Also the `Almanac: Show the introduction` command. */
-export async function showWalkthrough(): Promise<void> {
+export async function showIntroduction(): Promise<void> {
   try {
-    await vscode.commands.executeCommand("workbench.action.openWalkthrough", WALKTHROUGH_ID, false);
+    await vscode.commands.executeCommand("workbench.action.openWalkthrough", "thedevlabs-io.almanac#almanac.welcome", false);
   } catch {
-    // Older hosts and some remote setups have no walkthrough surface. The
-    // settings page is the next most useful place to land.
-    await vscode.commands.executeCommand("workbench.action.openSettings", "almanac");
+    // Some remote setups have no walkthroughs.
+    await vscode.commands.executeCommand("workbench.action.openSettings", "@ext:thedevlabs-io.almanac");
   }
 }
 
-/**
- * Shown once, on the first activation after install. VS Code opens a
- * walkthrough by itself on install in most setups, so this is a fallback rather
- * than the main path, and it takes one dismissal to be gone for good.
- */
-export async function offerIntroduction(context: vscode.ExtensionContext): Promise<void> {
-  if (context.globalState.get<boolean>(SEEN_KEY)) {
+/** One message, once: a welcome for a new install, or what changed for one that comes from 1.x. */
+export async function greet({ context }: App): Promise<void> {
+  const known = context.globalState.get<boolean>(SEEN);
+  if (known && context.globalState.get<boolean>(SEEN_2)) {
     return;
   }
-  await context.globalState.update(SEEN_KEY, true);
-
-  const tour = "Show me how it works";
-  const dashboard = "Open the dashboard";
-  const choice = await vscode.window.showInformationMessage(
-    "Almanac is now tracking how you work. Nothing leaves this machine.",
-    tour,
-    dashboard
-  );
-  if (choice === tour) {
-    await showWalkthrough();
-  } else if (choice === dashboard) {
-    await vscode.commands.executeCommand("almanac.open");
+  await context.globalState.update(SEEN, true);
+  await context.globalState.update(SEEN_2, true);
+  const [text, ...actions] = known
+    ? ["Almanac 2 has a sidebar, goals, a weekly review and hourly rates. Your history is all here, and still only on this computer.", "Open the sidebar", "Open the dashboard"]
+    : ["Almanac now counts how you work. Nothing leaves this computer.", "Show me how it works", "Open the sidebar"];
+  const choice = await vscode.window.showInformationMessage(text ?? "", ...actions);
+  if (choice === "Show me how it works") {
+    await showIntroduction();
+  } else if (choice) {
+    await vscode.commands.executeCommand(choice === "Open the sidebar" ? "almanac.today" : "almanac.open");
   }
 }

@@ -1,138 +1,81 @@
 /**
- * How long the clock keeps running after the last sign of activity.
+ * The whole definition of a tracked minute.
  *
- * Fifteen minutes, not five. The clock is held open by anything observable in
- * the window, and the gaps this has to survive are real ones: reading a long
- * file, thinking about a design, watching a test suite, waiting on an agent.
- * Focus is what bounds the generosity. Switch to another app and the clock
- * stops at once, whatever this is set to.
+ * The window has focus, and it is in use: a person did something in it inside
+ * the idle window, or a machine did, not too long after a person last had.
+ * Nothing else in Almanac may credit time.
+ */
+
+/** How often the clock wakes to credit what just passed. */
+export const TICK_MS = 15 * 1000;
+
+/**
+ * Fifteen minutes, because the gaps it must survive are real work: reading a
+ * long file, thinking, waiting on a build. Focus is what keeps that honest.
+ * Switching to another app stops the clock at once, whatever this is set to.
  */
 export const DEFAULT_IDLE_MINUTES = 15;
 export const MIN_IDLE_MINUTES = 1;
 export const MAX_IDLE_MINUTES = 60;
 export const DEFAULT_IDLE_MS = DEFAULT_IDLE_MINUTES * 60 * 1000;
 
-/** How often the clock wakes up to credit what just passed. */
-export const TICK_MS = 15 * 1000;
-
 /**
- * A gap longer than this between ticks means the host stopped running: the lid
- * closed, the machine slept, the extension host was throttled. None of that is
- * work, and the interval is credited as nothing rather than capped, because a
- * cap would still hand out fifteen seconds for every suspend.
+ * A longer gap than this between ticks means the computer slept. The interval
+ * is dropped, not capped: a cap would hand out a tick for every closed lid.
  */
 export const SUSPEND_MS = 4 * TICK_MS;
 
 /**
- * How far past your last human signal a machine can carry the clock.
- *
- * Output arriving from a running command is real evidence that work is
- * happening and you are watching it, which is why a twenty minute test run
- * counts. It is not evidence that you are still in the chair, which is why it
- * cannot run forever: a focused window with `tail -f` in it would otherwise
- * bank a lunch break.
- *
- * Two idle windows, so it scales with the tolerance you chose rather than
- * overriding it. At the default that is 30 minutes of machine-carried time
- * past the last thing you actually did.
+ * How far past the last human signal a machine can carry the clock, in idle
+ * windows. Command output shows that work is happening. It does not show that
+ * anyone is still in the chair, and `tail -f` would otherwise bank a lunch.
  */
 export const MACHINE_GRACE_WINDOWS = 2;
 
 /**
- * How long a freshly opened window's `state.active` flag is distrusted.
+ * How long a new window's `state.active` is not believed.
  *
- * VS Code initialises the flag to true when a window opens, on the theory that
- * opening it was an interaction, and only clears it once its DOM tracker has
- * seen no keydown or mousedown for two 30 second checks plus a 10 second
- * debounce (`domActivityTracker.ts` and `userActivityService.ts` in the VS Code
- * source). A window restored at login and never touched therefore reads as
- * active for up to 100 seconds, and stamping that as human would then hold the
- * clock open for the whole idle window. Past this settle time the flag can
- * only be true because a person did something since, so it is trusted from
- * then on, or earlier the moment any other proof of a person arrives.
+ * VS Code starts the flag as true and clears it only after two 30 second checks
+ * without a key or mouse press and a 10 second debounce (`domActivityTracker.ts`
+ * and `userActivityService.ts` in its source). So a window restored at login
+ * looks used for up to 100 seconds, and believing it would hold the clock open
+ * for a whole idle window with nobody there.
  */
 export const ACTIVE_SETTLE_MS = 120 * 1000;
 
-/**
- * How long the clock has to have been closed before it reopening counts as a
- * new session. Five minutes, so switching to a browser and back is one sitting
- * and coming back from lunch is two. The idle window has already run its course
- * before the clock closes at all, so the real break is longer than this.
- */
+/** How long the clock must have been shut before opening it is a new session. */
 export const SESSION_GAP_MS = 5 * 60 * 1000;
 
-/**
- * A viewport move this soon after a content change is the edit's own reflow,
- * not a person scrolling. Generous on purpose: ignoring a real scroll costs
- * nothing, because you just typed and the clock is already open, while counting
- * a machine's reflow credits time nobody worked.
- */
+/** A viewport that moves this soon after an edit is the edit's own reflow, not reading. */
 export const EDIT_SCROLL_MS = 1000;
 
-/**
- * Whether a viewport move was a person reading. The top line has to have
- * actually moved, since resizing a pane or opening the panel changes the
- * visible range without anyone scrolling.
- */
-export function isHumanScroll(now: number, lastEdit: number, topLineMoved: boolean): boolean {
-  return topLineMoved && now - lastEdit >= EDIT_SCROLL_MS;
-}
-
-/** Clamps a configured idle window to a range that can still be called honest. */
-export function idleWindowMs(minutes: number | undefined): number {
-  if (typeof minutes !== "number" || !Number.isFinite(minutes)) {
-    return DEFAULT_IDLE_MS;
-  }
-  return Math.min(Math.max(minutes, MIN_IDLE_MINUTES), MAX_IDLE_MINUTES) * 60 * 1000;
-}
+export const SIGNAL_KINDS = ["editor", "terminal", "debug", "task", "notebook", "tabs", "window"] as const;
+export type SignalKind = (typeof SIGNAL_KINDS)[number];
 
 /**
- * Which surface a signal came from. Used for the "where did my day go"
- * breakdown and for the idle explanation, never by the rule that credits time.
- */
-export type SignalKind =
-  | "editor"
-  | "terminal"
-  | "debug"
-  | "task"
-  | "notebook"
-  | "tabs"
-  | "window";
-
-/**
- * Whether a signal proves a *person* did something, or only that a machine did.
+ * Whether a signal proves a person, or only that a machine did something.
  *
- * This is not the tier system this rewrite removed. The old design ranked
- * signals by how much they resembled a keystroke in a text editor, which meant
- * terminal work could never open the clock at all. The human tier here is
- * `window.state.active`, VS Code's own recent-interaction flag, which sees a
- * keydown or mousedown anywhere in the window, the terminal included. What
- * `machine` covers is the genuinely ambiguous evidence: output from a command,
- * a task restarting, an agent editing the file you have open, a debugger
- * landing on a frame. Those extend a clock a person opened, within
- * `MACHINE_GRACE_WINDOWS`, and never open one themselves.
+ * This does not rank surfaces: a keypress in the terminal is as human as one in
+ * a file. It separates what software cannot produce by itself from what it can.
  */
 export type SignalSource = "human" | "machine";
 
 export interface PresenceState {
-  /** Whether the VS Code window has OS focus. */
   focused: boolean;
-  /** Epoch ms of the last observed sign of activity, of either source. Zero means none. */
+  /** Epoch ms of the last signal of either source. Zero means none yet. */
   lastSignal: number;
-  /** Epoch ms of the last signal a person demonstrably produced. Zero means none. */
+  /** Epoch ms of the last signal a person must have produced. Zero means none yet. */
   lastHuman: number;
-  /** Epoch ms focus last left the window. Zero when it has not since this state began. */
+  /** Epoch ms when focus last left. Zero while it never has. */
   unfocusedAt: number;
   lastKind?: SignalKind;
 }
 
+/** Opening a window is not working in it, so nothing has happened yet. */
 export function initialState(focused: boolean): PresenceState {
-  // Zero, not now. Opening a window is not working in it, so a window restored
-  // at login and left alone credits nothing until something happens in it.
   return { focused, lastSignal: 0, lastHuman: 0, unfocusedAt: 0 };
 }
 
-/** Records a focus change, stamping the moment focus left so `isEngaged` can tell before from after. */
 export function withFocus(state: PresenceState, focused: boolean, now: number): PresenceState {
   if (focused === state.focused) {
     return state;
@@ -140,76 +83,52 @@ export function withFocus(state: PresenceState, focused: boolean, now: number): 
   return { ...state, focused, unfocusedAt: focused ? state.unfocusedAt : now };
 }
 
+export function withSignal(
+  state: PresenceState,
+  kind: SignalKind,
+  source: SignalSource,
+  now: number
+): PresenceState {
+  return { ...state, lastSignal: now, lastHuman: source === "human" ? now : state.lastHuman, lastKind: kind };
+}
+
 export function withinIdle(now: number, last: number, idleMs: number): boolean {
   return last > 0 && now - last < idleMs;
 }
 
 /**
- * Whether something is going on in the window, focus aside: either a person
- * did something inside the idle window, or a machine did while still inside
- * the grace period past the last thing a person did.
+ * Whether the window is in use, leaving focus aside.
  *
- * Machine evidence cannot open a clock in a window where a person has done
- * nothing at all, which is what stops a session restored at login with a dev
- * server running from recording anything.
- *
- * On its own this is not enough to credit a minute of your day; `isActive`
- * adds focus. It is the rule `almanac.concurrentProjects` uses to keep a
- * repository's clock running in a window you have switched away from, and
- * there it demands a signal from after focus left. Without that, the last
- * keystroke before you switched away would carry the repository through a
- * whole idle window of nothing, on every alt-tab, in every window.
+ * Only `almanac.concurrentProjects` asks this of an unfocused window, and there
+ * something must have happened since focus left. Otherwise the keystroke before
+ * every alt-tab would carry a repository through an idle window of nothing.
  */
 export function isEngaged(state: PresenceState, now: number, idleMs = DEFAULT_IDLE_MS): boolean {
   if (!state.focused && state.lastSignal <= state.unfocusedAt) {
     return false;
   }
-  if (withinIdle(now, state.lastHuman, idleMs)) {
-    return true;
-  }
   return (
-    withinIdle(now, state.lastSignal, idleMs) &&
-    withinIdle(now, state.lastHuman, idleMs * MACHINE_GRACE_WINDOWS)
+    withinIdle(now, state.lastHuman, idleMs) ||
+    (withinIdle(now, state.lastSignal, idleMs) &&
+      withinIdle(now, state.lastHuman, idleMs * MACHINE_GRACE_WINDOWS))
   );
 }
 
-/**
- * Focused and engaged. Focus alone is never enough: a focused window on a
- * second monitor would otherwise bank a whole meeting.
- */
 export function isActive(state: PresenceState, now: number, idleMs = DEFAULT_IDLE_MS): boolean {
   return state.focused && isEngaged(state, now, idleMs);
 }
 
-/**
- * Seconds in the interval ending at `now`. Capped at one tick so a slow event
- * loop cannot inflate an interval, and dropped entirely when the gap says the
- * host was suspended rather than merely busy.
- */
-export function intervalSeconds(now: number, lastTick: number): number {
+function intervalSeconds(now: number, lastTick: number): number {
   const gap = now - lastTick;
-  if (gap <= 0 || gap > SUSPEND_MS) {
-    return 0;
-  }
-  return Math.round(Math.min(gap, TICK_MS) / 1000);
+  return gap <= 0 || gap > SUSPEND_MS ? 0 : Math.round(Math.min(gap, TICK_MS) / 1000);
 }
 
-/** Seconds to credit to the day for the interval ending at `now`. */
-export function creditFor(
-  state: PresenceState,
-  now: number,
-  lastTick: number,
-  idleMs = DEFAULT_IDLE_MS
-): number {
+/** Seconds the day earns for the interval that ends now. */
+export function creditFor(state: PresenceState, now: number, lastTick: number, idleMs = DEFAULT_IDLE_MS): number {
   return isActive(state, now, idleMs) ? intervalSeconds(now, lastTick) : 0;
 }
 
-/**
- * Seconds to credit to this window's repository alone, whether or not the
- * window is focused. Only `almanac.concurrentProjects` uses it. The day total
- * still comes from `creditFor`, so an hour across two windows is an hour of
- * your day and an hour on each repository.
- */
+/** Seconds this window's repository earns, focused or not. The day never gets these. */
 export function projectCreditFor(
   state: PresenceState,
   now: number,
@@ -220,90 +139,81 @@ export function projectCreditFor(
 }
 
 /**
- * Whether a tick credited now begins a session. `lastCredited` is the epoch ms
- * of the last credited tick, or zero when there has not been one. Counting
- * every reopening of the clock would make an alt-tab to a browser a session,
- * and a machine that slept for two minutes another.
+ * Whether a tick credited now begins a session. Measured from the last credited
+ * tick, so an alt-tab to a browser is not one and coming back from lunch is.
  */
 export function startsSession(lastCredited: number, now: number): boolean {
   return lastCredited === 0 || now - lastCredited > SESSION_GAP_MS;
 }
 
+/** Whether a viewport move was somebody reading. Resizing a pane does not move the top line. */
+export function isReading(now: number, lastEdit: number, topLineMoved: boolean): boolean {
+  return topLineMoved && now - lastEdit >= EDIT_SCROLL_MS;
+}
+
+/** VS Code hands over settings that break their schema as they are, so text or NaN can arrive. */
+export function idleWindowMs(minutes: unknown): number {
+  return typeof minutes === "number" && Number.isFinite(minutes)
+    ? Math.min(Math.max(minutes, MIN_IDLE_MINUTES), MAX_IDLE_MINUTES) * 60 * 1000
+    : DEFAULT_IDLE_MS;
+}
+
 export interface Explanation {
-  active: boolean;
+  state: "counting" | "stopped" | "paused";
   reason: string;
 }
 
-/**
- * Why the clock is or is not running, in the words the status bar and the
- * `Why am I idle right now?` command use. Behaviour a user cannot inspect is
- * behaviour they end up mistrusting, and this extension asks for a lot of trust.
- */
+const KIND_WORDS: Record<SignalKind, string> = {
+  editor: "a file",
+  terminal: "the terminal",
+  debug: "a debug session",
+  task: "a running task",
+  notebook: "a notebook",
+  tabs: "switching tabs",
+  window: "the window",
+};
+
+/** Why the clock is or is not running, for the status bar, the sidebar and `almanac.why`. */
 export function explain(
   state: PresenceState,
   now: number,
-  idleMs = DEFAULT_IDLE_MS,
-  enabled = true,
-  concurrentProjects = false
+  options: { idleMs?: number; enabled?: boolean; concurrentProjects?: boolean } = {}
 ): Explanation {
+  const { idleMs = DEFAULT_IDLE_MS, enabled = true, concurrentProjects = false } = options;
   if (!enabled) {
-    return { active: false, reason: "Tracking is paused." };
+    return { state: "paused", reason: "Tracking is paused. Nothing is recorded until you resume it." };
   }
   if (!state.focused) {
-    if (concurrentProjects && isEngaged(state, now, idleMs)) {
-      return {
-        active: false,
-        reason:
-          "The VS Code window is not focused, so it adds nothing to your day. Any repository open here still counts, because almanac.concurrentProjects is on and something has happened since you left.",
-      };
-    }
-    return { active: false, reason: "The VS Code window is not focused." };
+    return {
+      state: "stopped",
+      reason:
+        concurrentProjects && isEngaged(state, now, idleMs)
+          ? "This window does not have focus, so it adds nothing to your day. Its repository still counts, because almanac.concurrentProjects is on and something has happened here since you left."
+          : "This window does not have focus.",
+    };
   }
   if (state.lastHuman === 0) {
-    return { active: false, reason: "Nothing has happened in this window yet." };
+    return { state: "stopped", reason: "Nothing has happened in this window yet." };
   }
 
+  const what = KIND_WORDS[state.lastKind ?? "window"];
+  const quiet = Math.floor((now - state.lastHuman) / 60000);
   const limit = Math.round(idleMs / 60000);
-  const humanSilence = Math.floor((now - state.lastHuman) / 60000);
-
+  const grace = limit * MACHINE_GRACE_WINDOWS;
   if (withinIdle(now, state.lastHuman, idleMs)) {
-    return { active: true, reason: `Counting. Last activity: ${describeKind(state.lastKind)}.` };
+    return { state: "counting", reason: `Last activity: ${what}.` };
   }
   if (!withinIdle(now, state.lastSignal, idleMs)) {
-    return {
-      active: false,
-      reason: `No activity for ${humanSilence} minutes, past the ${limit} minute idle window.`,
-    };
+    return { state: "stopped", reason: `No activity for ${quiet} minutes. The clock stops after ${limit}.` };
   }
   if (withinIdle(now, state.lastHuman, idleMs * MACHINE_GRACE_WINDOWS)) {
     return {
-      active: true,
-      reason: `Counting on ${describeKind(state.lastKind)}, but you have not touched anything for ${humanSilence} minutes. This stops at ${limit * MACHINE_GRACE_WINDOWS} minutes.`,
+      state: "counting",
+      reason: `Only ${what} is active. You last did something ${quiet} minutes ago, and this stops at ${grace}.`,
     };
   }
   return {
-    active: false,
-    reason: `Only ${describeKind(state.lastKind)} has been active, and that stops counting ${limit * MACHINE_GRACE_WINDOWS} minutes after you last did something. It has been ${humanSilence}.`,
+    state: "stopped",
+    reason: `Only ${what} is active, and that stops counting ${grace} minutes after you last did something. It has been ${quiet}.`,
   };
-}
-
-function describeKind(kind: SignalKind | undefined): string {
-  switch (kind) {
-    case "editor":
-      return "editing or reading a file";
-    case "terminal":
-      return "the terminal";
-    case "debug":
-      return "a debug session";
-    case "task":
-      return "a running task";
-    case "notebook":
-      return "a notebook";
-    case "tabs":
-      return "switching tabs";
-    case "window":
-      return "activity in the window";
-    default:
-      return "activity in the window";
-  }
 }
