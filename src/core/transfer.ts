@@ -17,6 +17,7 @@ import {
   addDays,
   dayIn,
   dropBefore,
+  emptyDay,
   hasAnything,
   largerDays,
   missingFrom,
@@ -156,6 +157,8 @@ export interface ImportPreview {
   tooOld: number;
   /** Whether the file holds this computer's own time, so shared days are compared and not added up. */
   ownData: boolean;
+  /** Whether the file says where it is from. If not, `ownData` was worked out from its days. */
+  named: boolean;
   before: number;
   merge: { seconds: number; newDays: number; changedDays: number; corrections: number };
   replace: { seconds: number; lostDays: number };
@@ -178,7 +181,8 @@ export function previewImport(state: State, file: ExportFile, options: ImportOpt
     fileCorrections: file.corrections.length,
     ignored: file.ignored,
     tooOld: dates.filter((date) => date < options.oldest).length,
-    ownData: whereFrom(state, file.id, file.days) === state.extras.id,
+    ownData: whereFrom(state, file.id, dropBefore(file.days, options.oldest)) === state.extras.id,
+    named: file.id !== undefined,
     before: secondsOf(here),
     merge: {
       seconds: secondsOf(mergedDays),
@@ -227,7 +231,7 @@ export function applyImport(state: State, file: ExportFile, mode: ImportMode, op
   const start =
     mode === "merge" ? state : { days: emptyDatabase().days, extras: emptyExtras(options.newId()) };
   const parts: [string | undefined, Days][] = [[file.id, file.days], ...Object.entries(file.sources)];
-  const taken = parts.reduce((current, [id, days]) => take(current, id, days, options.newId), start);
+  const taken = parts.reduce((current, [id, days]) => take(current, id, dropBefore(days, options.oldest), options.newId), start);
   const deleted = [...new Set([...start.extras.deleted, ...file.deleted])].sort();
   return {
     days: dropBefore(taken.days, options.oldest),
@@ -263,55 +267,91 @@ function take(state: State, id: string | undefined, days: Days, newId: () => str
   }
   const known = target === undefined ? {} : (own(extras.sources, target) ?? {});
   const sources = Object.fromEntries(Object.entries(extras.sources).filter(([other]) => other !== target));
-  // A source first seen in a 1.x export had to be given an id. Once a 2.0 export
+  // A source first seen in a 1.x export goes by a made-up id. Once a 2.0 export
   // of the same data arrives, it takes the real one.
-  put(sources, id ?? target ?? newId(), largerDays(known, days));
+  put(sources, isNamed(target) ? target : isNamed(id) ? id : (target ?? id ?? UNNAMED + newId()), largerDays(known, days));
   return { ...state, extras: { ...extras, sources } };
 }
+
+/** A source that came from a 1.x export, which carries no id. The mark lets a real id take its place later. */
+const UNNAMED = "unnamed-";
+
+const isNamed = (id: string | undefined): id is string => id !== undefined && !id.startsWith(UNNAMED);
 
 /**
  * Whose days these are: this computer's, a source seen before, or undefined.
  *
- * The id settles it when it is known here. A 1.x export has none, and a
- * computer that sent one of those may later send a 2.0 file, so otherwise the
- * days themselves are looked at.
+ * Between two real ids the ids decide, unless both have one history. Two computers
+ * can do much the same work in the same hour, and a guess there would lose time.
+ * A 1.x export has no id, so for those the days themselves are looked at.
  */
 function whereFrom(state: State, id: string | undefined, days: Days): string | undefined {
   const { extras } = state;
   if (id !== undefined && (id === extras.id || Object.hasOwn(extras.sources, id))) {
     return id;
   }
-  if (sameWork(days, addDays(state.days, extras.restored))) {
+  const mine = addDays(state.days, extras.restored);
+  if (isSameHistory(days, mine) || (!isNamed(id) && isReadingOf(days, mine))) {
     return extras.id;
   }
-  return Object.keys(extras.sources).find((source) => sameWork(days, own(extras.sources, source) ?? {}));
+  return Object.keys(extras.sources).find((source) => {
+    const known = own(extras.sources, source) ?? {};
+    const mayGuess = !isNamed(id) || !isNamed(source);
+    return (
+      isSameHistory(days, known) ||
+      (mayGuess && isReadingOf(days, known)) ||
+      (mayGuess && isReadingOf(known, days) && inCommon(days, known) >= ENOUGH_SECONDS)
+    );
+  });
 }
 
-/** Less than this in common could be chance, unless all of the first set is in the second. */
+/**
+ * Whether both started from one history: several days are equal to the second in
+ * every hour, language and folder. Two people do not manage that, and nor do two
+ * computers, unless the files of one were copied to the other or put back from a
+ * backup. That is proof, whatever ids the two have since been given.
+ */
+function isSameHistory(a: Days, b: Days): boolean {
+  const equal = Object.values(a).filter((day) => {
+    const other = own(b, day.date);
+    return measured(day) && other !== undefined && holds(other, day) && holds(day, other);
+  });
+  return equal.length >= SAME_DAYS && weightOf(equal) >= SAME_SECONDS;
+}
+
+/** Less than this in common could be chance. */
 const ENOUGH_SECONDS = 10 * 60;
+/** Not all of it, because the days could have been read a little differently by an older version. */
+const MOST = 0.9;
+const SAME_DAYS = 3;
+const SAME_SECONDS = 60 * 60;
 
 /**
- * Whether two sets of days are readings of the same work. They are when they
- * share days and, on each, one reading holds all of the other: every hour, every
- * language and every folder. Two computers in use on the same day do not do that.
+ * Whether `days` is an earlier reading of `known`: nearly all of its time is on
+ * days that `known` holds in full, every hour, language and folder.
  */
-function sameWork(a: Days, b: Days): boolean {
-  const dates = Object.keys(a).filter((date) => measured(a[date]));
-  const shared = dates.filter((date) => measured(own(b, date)));
-  if (shared.length === 0) {
-    return false;
-  }
-  if (shared.length === dates.length && shared.every((date) => holds(dayIn(b, date), dayIn(a, date)))) {
-    return true;
-  }
-  const common = sumOf(shared.map((date) => Math.min(dayIn(a, date).activeSeconds, dayIn(b, date).activeSeconds)));
-  return (
-    common >= ENOUGH_SECONDS &&
-    shared.every((date) => holds(dayIn(a, date), dayIn(b, date)) || holds(dayIn(b, date), dayIn(a, date)))
+function isReadingOf(days: Days, known: Days): boolean {
+  const all = Object.values(days).filter(measured);
+  const held = all.filter((day) => holds(own(known, day.date), day));
+  return held.length > 0 && (weightOf(all) > 0 ? weightOf(held) >= MOST * weightOf(all) : held.length === all.length);
+}
+
+function inCommon(a: Days, b: Days): number {
+  return sumOf(Object.values(a).map((day) => Math.min(day.activeSeconds, dayIn(b, day.date).activeSeconds)));
+}
+
+/** Repository time can be there without day time, so the larger of the two says how much a day holds. */
+function weightOf(days: DayRecord[]): number {
+  return sumOf(
+    days.map((day) => Math.max(day.activeSeconds, sumOf(Object.values(day.projects).map((project) => project.seconds))))
   );
 }
 
-function holds(larger: DayRecord, smaller: DayRecord): boolean {
-  // Not commits: a rebase can lower that count in the later of two readings.
-  return missingFrom({ ...larger, commits: 0 }, { ...smaller, commits: 0 }) === undefined;
+/**
+ * Whether a day has all the time of another. Not looked at: commits, which a
+ * rebase can lower, and characters, which 0.x counted in another way.
+ */
+function holds(larger: DayRecord | undefined, smaller: DayRecord): boolean {
+  const timeOnly = (day: DayRecord): DayRecord => ({ ...day, commits: 0, composition: emptyDay(day.date).composition });
+  return missingFrom(larger && timeOnly(larger), timeOnly(smaller)) === undefined;
 }

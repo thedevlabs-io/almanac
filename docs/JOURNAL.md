@@ -45,10 +45,15 @@ What the code cannot show by itself.
 - `src/core/transfer.ts` - a merge is never a sum. Each computer has a random
   id, days are kept under the id they came with, and a second file from the same
   one is laid over the first with the larger reading. A 1.x export has no id, so
-  it is recognised by its days. The first version compared only totals, and a
-  second computer used on the same day for the same repository was taken for
-  this one. A test found it. Hours, languages, kinds and folders must all agree
-  now. `#decision` `#fix`
+  it is recognised by its days: nearly all of its time must be on days that are
+  here in full, hour by hour. The first version compared only totals, and the
+  second one also compared days between files that had ids. Both took a second
+  computer used in the same hour for this one, and lost its time. Now ids decide
+  where there are any, and only several equal days, a copied history, overrule
+  them. A test sends files between three computers at random. `#decision` `#import`
+- `src/storage/store.ts` - replacing and deleting change two files, and a crash
+  between the two could have counted a history twice. The change is written down
+  first and finished by whoever looks next. `#storage`
 - `src/core/range.ts` - ranges are back. 1.3.0 removed them because "average
   day" changed its meaning in silence. A range cannot be made without its label
   now, and every screen prints it. `#decision`

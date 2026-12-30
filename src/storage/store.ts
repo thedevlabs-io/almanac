@@ -11,13 +11,14 @@ import {
   type Extras,
 } from "../core/extras";
 import type { ProjectRef } from "../core/project";
-import { emptyDatabase, readDatabase, type Database } from "../core/read";
+import { emptyDatabase, readDatabase, readDays, type Database } from "../core/read";
 import {
   addDays,
   applyProjectTime,
   applyTick,
   dayIn,
   dropBefore,
+  missingFrom,
   type Counter,
   type DayRecord,
   type Days,
@@ -41,6 +42,8 @@ const EXTRAS = "almanac-2.json";
 /** What `activity.json` was before 2.0 first wrote to it. */
 const UPGRADE_COPY = "activity.before-2.0.json";
 const IMPORT_COPY = "before-import-";
+/** A change to both files, written down before either, so that it can be finished after a crash. */
+const PENDING = "almanac-2.pending.json";
 
 /**
  * Edits arrive per keystroke, so writes wait for each other. A hard kill can
@@ -57,6 +60,35 @@ interface Loaded<T> {
   value: T;
   text: string;
   stamp: string;
+}
+
+interface Pending {
+  before: Days;
+  days: Days;
+  extras: Extras;
+}
+
+/** Everything Almanac may leave beside its two files: copies, files it could not read, and what a crash left. */
+const COPIES = new RegExp(
+  "^(" +
+    "activity\\.before-2\\.0\\.json(\\..+\\.tmp)?|" +
+    `${IMPORT_COPY}.+\\.json(\\..+\\.tmp)?|` +
+    "(activity|almanac-2|almanac-2\\.pending)\\.json\\..+\\.(corrupt|tmp)|" +
+    "activity\\.json\\.lock\\..+\\.stale" +
+    ")$"
+);
+
+function orBusy(done: boolean): void {
+  if (!done) {
+    throw new Error("Another VS Code window is saving. Try again.");
+  }
+}
+
+const sameDays = (a: Days, b: Days): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** This computer's id, from the start of a file that is broken further on. With a new one, its own exports would look foreign. */
+function idIn(text: string): string | undefined {
+  return /^\s*\{\s*"version"\s*:\s*\d+\s*,\s*"id"\s*:\s*"([a-z0-9-]{8,64})"/.exec(text)?.[1];
 }
 
 const absent = <T>(value: T): Loaded<T> => ({ value, text: "", stamp: "" });
@@ -173,6 +205,7 @@ export class Store {
       const writing = Object.keys(this.inFlight).length > 0;
       try {
         const done = await this.locked(async () => {
+          await this.finishPending();
           const disk = await this.readActivity();
           const extras = await this.readExtras();
           const days = dropBefore(addDays(disk.value.days, this.inFlight), this.oldest);
@@ -250,20 +283,23 @@ export class Store {
       this.delta = {};
       return { days: {}, extras: emptyExtras(randomUUID()) };
     });
-    const mine = new RegExp(
-      `^(${UPGRADE_COPY.replace(/\./g, "\\.")}|${IMPORT_COPY}.+\\.json|(activity|almanac-2)\\.json\\..+\\.corrupt)$`
-    );
-    for (const name of await fs.readdir(this.directory)) {
-      if (mine.test(name)) {
-        await fs.rm(this.at(name), { force: true });
-      }
-    }
+    // With the lock held no other window is in the middle of a write, so every `.tmp` is left over from a crash.
+    await this.enqueue(() =>
+      this.locked(async () => {
+        for (const name of await fs.readdir(this.directory)) {
+          if (COPIES.test(name)) {
+            await fs.rm(this.at(name), { force: true });
+          }
+        }
+      }, PATIENT_ATTEMPTS)
+    ).then(orBusy);
   }
 
   /** Changes what is stored, because somebody asked for it. Throws when it did not work. */
   private change(step: (state: State) => State, backup?: string): Promise<void> {
     return this.enqueue(async () => {
       const done = await this.locked(async () => {
+        await this.finishPending();
         const disk = await this.readActivity();
         const extras = await this.readExtras();
         const before: State = { days: disk.value.days, extras: extras.value };
@@ -271,11 +307,9 @@ export class Store {
           await writeWhole(backup, exportOf(before));
         }
         const after = step(before);
-        await this.commit(disk, after.days === before.days ? undefined : after.days, extras, after.extras);
+        await this.commit(disk, sameDays(after.days, before.days) ? undefined : after.days, extras, after.extras);
       }, PATIENT_ATTEMPTS);
-      if (!done) {
-        throw new Error("Another VS Code window is saving. Try again.");
-      }
+      orBusy(done);
     });
   }
 
@@ -299,9 +333,9 @@ export class Store {
   }
 
   private readExtras(): Promise<Loaded<Extras>> {
-    return this.read(EXTRAS, this.extras, readExtras, () =>
+    return this.read(EXTRAS, this.extras, readExtras, (text) =>
       // With no file yet, the id made at the start stays, or every read would change it.
-      this.extras.stamp === "" ? this.extras.value : emptyExtras(randomUUID())
+      text === "" && this.extras.stamp === "" ? this.extras.value : emptyExtras(idIn(text) ?? randomUUID())
     );
   }
 
@@ -310,12 +344,13 @@ export class Store {
     name: string,
     known: Loaded<T>,
     parse: (value: unknown) => T,
-    empty: () => T
+    /** Given the text of a file that could not be read, or an empty one when there is no file. */
+    empty: (text: string) => T
   ): Promise<Loaded<T>> {
     const file = this.at(name);
     const stamp = await stampOf(file);
     if (stamp === "") {
-      return absent(empty());
+      return absent(empty(""));
     }
     if (stamp === known.stamp) {
       return known;
@@ -326,8 +361,51 @@ export class Store {
     } catch (error) {
       // Kept under another name. If that fails too, this throws and nothing is written.
       await setAside(file, error);
-      return absent(empty());
+      return absent(empty(text));
     }
+  }
+
+  /**
+   * Finishes a change to both files that a crash cut in two. Called with the lock
+   * held, before anything is read, so no 2.0 window ever sees half of one.
+   *
+   * Such a change only ever takes days out of the activity file, by replacing or
+   * deleting. So doing it once more, when it was done already, changes nothing.
+   */
+  private async finishPending(): Promise<void> {
+    const text = await fs.readFile(this.at(PENDING), "utf8").catch((error: unknown) => {
+      if (isCode(error, "ENOENT")) {
+        return "";
+      }
+      throw error;
+    });
+    if (text === "") {
+      return;
+    }
+    let pending: Pending;
+    try {
+      const value = JSON.parse(text) as Record<keyof Pending, unknown>;
+      pending = { before: readDays(value.before), days: readDays(value.days), extras: readExtras(value.extras) };
+    } catch (error) {
+      await setAside(this.at(PENDING), error);
+      return;
+    }
+    const { value } = await this.readActivity();
+    const before = Object.entries(dropBefore(pending.before, this.oldest));
+    // With the old days still there, the activity file was not reached. A 1.x
+    // window may have added to it since, and that stays.
+    if (before.every(([date, day]) => missingFrom(value.days[date], day) === undefined)) {
+      const since = Object.entries(value.days).flatMap(([date, day]) => {
+        const gap = missingFrom(pending.before[date], day);
+        return gap ? [[date, gap] as const] : [];
+      });
+      await writeWhole(this.at(EXTRAS), JSON.stringify(pending.extras));
+      await writeWhole(
+        this.at(ACTIVITY),
+        JSON.stringify({ ...value, days: addDays(pending.days, Object.fromEntries(since)) })
+      );
+    }
+    await fs.rm(this.at(PENDING), { force: true });
   }
 
   /**
@@ -351,26 +429,35 @@ export class Store {
       if (extras.stamp === "" && disk.stamp !== "") {
         await this.copyBeforeUpgrade();
       }
-      if (extras.stamp === "" || changed || outdated) {
-        await writeWhole(this.at(EXTRAS), extrasText);
-        nextExtras = { value: kept, text: extrasText, stamp: await this.stampAfterWrite(EXTRAS) };
+      if (days && changed) {
+        const pending: Pending = { before: disk.value.days, days, extras: kept };
+        await writeWhole(this.at(PENDING), JSON.stringify(pending));
       }
-    }
-    if (days) {
-      const value: Database = { ...disk.value, days: dropBefore(days, this.oldest) };
-      const text = JSON.stringify(value);
       try {
-        await writeWhole(this.at(ACTIVITY), text);
+        if (extras.stamp === "" || changed || outdated) {
+          await writeWhole(this.at(EXTRAS), extrasText);
+          nextExtras = { value: kept, text: extrasText, stamp: await this.stampAfterWrite(EXTRAS) };
+        }
+        if (days) {
+          const value: Database = { ...disk.value, days: dropBefore(days, this.oldest) };
+          const text = JSON.stringify(value);
+          await writeWhole(this.at(ACTIVITY), text);
+          // From here on the delta is in the file. Nothing after may put it back.
+          this.inFlight = {};
+          nextActivity = { value, text, stamp: await this.stampAfterWrite(ACTIVITY) };
+        }
       } catch (error) {
         // The two files belong together, so a change that got half way is undone.
         if (changed) {
           await (extras.text ? writeWhole(this.at(EXTRAS), extras.text) : fs.rm(this.at(EXTRAS), { force: true }));
+          await fs.rm(this.at(PENDING), { force: true });
         }
         throw error;
       }
-      // From here on the delta is in the file. Nothing after may put it back.
-      this.inFlight = {};
-      nextActivity = { value, text, stamp: await this.stampAfterWrite(ACTIVITY) };
+      if (days && changed) {
+        // If this fails, the next step finds the change done and only removes the note.
+        await fs.rm(this.at(PENDING), { force: true }).catch(() => undefined);
+      }
     }
     this.adopt(nextActivity, nextExtras);
   }

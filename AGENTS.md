@@ -34,7 +34,8 @@ scripts/        smoke test, previews, pictures, fixtures
    - Several windows share the files. A window holds only what it has not written, and adds that to the file under the lock. Never write a whole state from memory.
    - Every field of a day only grows. `commits` is read whole from Git, so the larger reading wins.
    - A file that cannot be read is set aside, never written over. A copy is made before the first 2.0 write and before every import.
-   - Days are the same work only when every hour, language, kind and folder agrees. Totals alone say nothing.
+   - Whose days a file holds is settled by its id. Only a 1.x export, which has none, is judged by its days: every hour, language, kind and folder, never the totals alone. A made-up id for one starts with `unnamed-`.
+   - A change to both files is written to `almanac-2.pending.json` first, so that a crash between the two is finished and not left half done.
 4. **Explain it.** `explain` in `presence.ts` must always agree with what is credited. A test checks it.
 5. **Ids are fixed.** The extension id, command ids and setting ids are in use. Add, do not rename.
 

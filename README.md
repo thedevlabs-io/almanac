@@ -60,7 +60,7 @@ A workshop away from the desk, or a window left open: add or remove the time by 
 
 Give repositories a client with **Set the client for this repository**, and a client an hourly rate. A report lists each client per day, narrowed to the repositories and folders you choose, rounded per day if you like, and always with the exact tracked time beside it. A repository with no client is listed under its own name, and time that no amount includes is named.
 
-**Export report as CSV** writes a file for a spreadsheet. A name in it can never run as a formula. **Save report to print** writes one page that needs nothing else, for paper or for "Save as PDF" in a browser.
+**Export report as CSV** writes a file for a spreadsheet. Names are written so that a spreadsheet shows them and does not run them as a formula. **Save report to print** writes one page that needs nothing else, for paper or for "Save as PDF" in a browser.
 
 ## Your data
 
@@ -74,6 +74,7 @@ Almanac never stores what you type, file names, full paths, terminal output, com
 **Export my data to JSON** writes all of it to one file. **Import data from an export** shows what a file would change before anything is written, and saves a copy of what you have first.
 
 - **Merge** adds what is missing. Importing the same file twice, or files from two computers that already hold each other's days, never counts anything twice.
+  A file from Almanac 1.x does not say which computer made it. Almanac works that out from its days, and the preview says what it took it for.
 - **Replace** puts the file in place of everything here.
 
 Clients, rates and goals are VS Code settings and are not in an export.

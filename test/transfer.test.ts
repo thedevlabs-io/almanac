@@ -101,6 +101,89 @@ test("days that only differ in when, in what or where they were spent are not th
   }
 });
 
+test("much the same work on two computers is still two computers' work", () => {
+  const here = state("computer-one", { "2026-08-20": work("2026-08-20", 9, 50) });
+  const there = { "2026-08-20": work("2026-08-20", 9, 20), "2026-08-21": work("2026-08-21", 9, 300) };
+  const grown = state("computer-two", { ...there, "2026-08-22": work("2026-08-22", 9, 120) });
+  for (const file of [oldFileOf(there), fileOf(state("computer-two", there))]) {
+    const once = merge(here, file);
+    assert.equal(secondsIn(once), 370 * 60);
+    assert.equal(secondsIn(merge(once, file)), 370 * 60);
+    assert.equal(secondsIn(merge(once, fileOf(grown), file)), 490 * 60);
+  }
+});
+
+test("a new computer with an hour of work takes in the old one's history whole", () => {
+  const fresh = state("computer-new", { "2026-08-20": work("2026-08-20", 9, 20) });
+  const old = { "2026-08-19": work("2026-08-19", 9, 125), "2026-08-20": work("2026-08-20", 9, 30) };
+  assert.equal(secondsIn(merge(fresh, oldFileOf(old))), 175 * 60);
+  assert.equal(secondsIn(merge(fresh, fileOf(state("computer-old", old)))), 175 * 60);
+});
+
+test("two files with ids are told apart even when one day holds the other", () => {
+  const a = state("computer-two", { "2026-08-20": work("2026-08-20", 9, 60) });
+  const b = state("computer-three", { "2026-08-20": work("2026-08-20", 9, 30) });
+  assert.equal(secondsIn(merge(state("computer-one", {}), fileOf(a), fileOf(b))), hours(1.5));
+  assert.equal(secondsIn(merge(a, fileOf(b))), hours(1.5));
+});
+
+test("a history copied to a second computer counts once, whatever ids the two have now", () => {
+  const shared = Object.fromEntries(["2026-08-01", "2026-08-02", "2026-08-03"].map((date) => [date, work(date, 9, 60)]));
+  const first = state("computer-one", { ...shared, "2026-08-04": work("2026-08-04", 9, 60) });
+  const second = state("computer-two", { ...shared, "2026-08-05": work("2026-08-05", 9, 60) });
+  const both = merge(first, fileOf(second));
+  assert.equal(secondsIn(both), hours(5));
+  assert.deepEqual(merge(both, fileOf(second)), both);
+  const third = merge(state("computer-three", {}), fileOf(first), fileOf(second), oldFileOf(shared), fileOf(first));
+  assert.equal(secondsIn(third), hours(5));
+});
+
+test("a source without a name takes its real one when another computer knows it", () => {
+  const two = merge(state("computer-two", {}), oldFileOf(mine.days));
+  const three = merge(state("computer-three", {}), oldFileOf(mine.days));
+  assert.equal(secondsIn(merge(two, fileOf(three))), hours(2), "both had the same 1.x file");
+  const named = merge(two, fileOf(mine), fileOf(three));
+  assert.deepEqual(Object.keys(named.extras.sources), ["computer-one"]);
+  assert.equal(secondsIn(named), hours(2));
+  assert.deepEqual(merge(mine, fileOf(two)), mine, "and at home it is known for this computer's own");
+});
+
+test("however files go around, every computer's time counts once", () => {
+  // A small generator with a fixed start, so a failure can be run again.
+  let seed = 7;
+  const random = (below: number): number => (seed = (seed * 48271) % 2147483647) % below;
+  for (let round = 0; round < 60; round += 1) {
+    const names = ["computer-one", "computer-two", "computer-three"];
+    const all = names.map((name) => state(name, {}));
+    // What each has of each: the days as they were in the newest file that got there.
+    const known: Days[][] = names.map(() => names.map(() => ({})));
+    // Files with ids may hold the same kind of work. Without one, only the work can tell them apart.
+    const mixed = round % 2 === 1;
+    for (let step = 0; step < 40; step += 1) {
+      const [from, to] = [random(3), random(3)];
+      const sender = all[from]!;
+      if (from === to) {
+        const date = `2026-08-${10 + random(6)}`;
+        const more = { [date]: work(date, 9 + random(3), 10 + random(20), mixed ? `repo-${from}` : "acme") };
+        all[from] = { ...sender, days: addDays(sender.days, more) };
+        known[from]![from] = all[from]!.days;
+      } else if (Object.keys(trackedDays(sender.days, sender.extras)).length > 0) {
+        const old = mixed && random(2) === 0 && Object.keys(sender.days).length > 0;
+        all[to] = merge(all[to]!, old ? oldFileOf(sender.days) : fileOf(sender));
+        for (const who of old ? [from] : [0, 1, 2]) {
+          const news = known[from]![who]!;
+          if (secondsIn(state("x", news)) > secondsIn(state("x", known[to]![who]!))) {
+            known[to]![who] = news;
+          }
+        }
+      }
+      all.forEach((each, index) =>
+        assert.equal(secondsIn(each), sumOf(known[index]!.map((days) => secondsIn(state("x", days)))), `round ${round}, step ${step}`)
+      );
+    }
+  }
+});
+
 test("replacing leaves the file and nothing else, and the file is still known afterwards", () => {
   const replaced = applyImport(mine, fileOf(other), "replace", options);
   assert.equal(secondsIn(replaced), hours(1));

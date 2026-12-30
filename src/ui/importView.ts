@@ -4,6 +4,8 @@ import type { ImportPreview } from "../core/transfer";
 import { esc, type View } from "./html";
 import { button, card, facts, header, note } from "./parts";
 
+const OLD_FILE = "This file is from Almanac 1.x and does not say which computer made it.";
+
 /** What a file holds and what each choice would do, before anything is written. */
 export function importView(name: string, preview: ImportPreview): View {
   const { merge, replace } = preview;
@@ -40,8 +42,8 @@ export function importView(name: string, preview: ImportPreview): View {
           nothingNew
             ? "Everything in this file is here already, so merging it changes nothing."
             : preview.ownData
-              ? "This file holds time from this computer. Where both have a day, the larger reading is kept, so nothing counts twice."
-              : "This file is from another computer. Its time is added to yours. Importing it again adds nothing."
+              ? `${preview.named ? "This file holds time from this computer." : `${OLD_FILE} Its days match the ones here, so it is taken for this computer's own.`} Where both have a day, the larger reading is kept, so nothing counts twice.`
+              : `${preview.named ? "This file is from another computer." : `${OLD_FILE} Its days do not match the ones here, so it is taken for another computer's.`} Its time is added to yours. Importing it again adds nothing.`
         )}</p><div class="actions">${button("Merge", "import", { value: "merge", tone: "primary", disabled: nothingNew })}</div>`
       )}
       ${card(

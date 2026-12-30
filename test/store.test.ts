@@ -376,6 +376,9 @@ test("deleting everything also deletes every copy Almanac made", async () => {
   const directory = await tempDir();
   await fs.copyFile(fixture("activity-1.5.1.json"), path.join(directory, "activity.json"));
   await fs.writeFile(path.join(directory, "activity.json.2026-08-20T09-30-00.corrupt"), "old");
+  for (const left of ["activity.json.1.ab.tmp", "almanac-2.json.1.ab.tmp", "before-import-x.json.1.ab.tmp", "activity.json.lock.ab.stale"]) {
+    await fs.writeFile(path.join(directory, left), "left by a crash");
+  }
   await fs.writeFile(path.join(directory, "somebody-elses.json"), "{}");
   const store = await opened(directory);
   await store.addCorrection(correction);
@@ -467,14 +470,123 @@ test("a change that gets half way leaves both files as they were", async () => {
   const before = await extras(directory);
   const real = createRequire(path.resolve("package.json"))("node:fs/promises") as typeof fs;
   const { rename } = real;
-  real.rename = (from, to) => (String(to).endsWith("activity.json") ? Promise.reject(new Error("disk full")) : rename(from, to));
-  try {
-    await assert.rejects(store.clear(), /disk full/);
-  } finally {
-    real.rename = rename;
+  for (const file of ["activity.json", "almanac-2.json"]) {
+    let failed = false;
+    real.rename = (from, to) => {
+      if (!failed && String(to).endsWith(file)) {
+        failed = true;
+        return Promise.reject(new Error("disk full"));
+      }
+      return rename(from, to);
+    };
+    try {
+      await assert.rejects(store.clear(), /disk full/);
+    } finally {
+      real.rename = rename;
+    }
+    await store.sync();
+    assert.deepEqual(await extras(directory), before);
+    assert.equal((await activity(directory)).days[DATE]?.activeSeconds, 60);
   }
-  assert.deepEqual(await extras(directory), before);
-  assert.equal((await activity(directory)).days[DATE]?.activeSeconds, 60);
+});
+
+test("a crash anywhere in a change leaves the old data or the new, and nothing in between", async () => {
+  const other = await opened(await tempDir());
+  other.addTick(TODAY, at(300));
+  const file = readExport(await other.export(), TODAY);
+  const real = createRequire(path.resolve("package.json"))("node:fs/promises") as typeof fs;
+  const { rename, rm, cp } = real;
+  const changes: [(store: Store) => Promise<unknown>, number][] = [
+    [(store) => store.clear(), 0],
+    [(store) => store.import(file, "replace"), 300],
+    [(store) => store.import(file, "merge"), 360],
+  ];
+  for (const [change, after] of changes) {
+    const directory = await tempDir();
+    const store = await opened(directory);
+    store.addTick(DATE, at(60));
+    await store.addCorrection(correction);
+    await store.flush();
+    // The folder as it was before each step that changes it: what a crash there would leave.
+    const crashes: string[] = [];
+    const snapshot = async (target: unknown): Promise<void> => {
+      if (String(target).startsWith(directory)) {
+        const copy = await tempDir();
+        await cp(directory, copy, { recursive: true });
+        await rm(path.join(copy, "activity.json.lock"), { force: true });
+        crashes.push(copy);
+      }
+    };
+    real.rename = async (from, to) => (await snapshot(from), rename(from, to));
+    real.rm = async (target, options) => (await snapshot(target), rm(target, options));
+    try {
+      await change(store);
+    } finally {
+      Object.assign(real, { rename, rm });
+    }
+    const seconds = (each: Store): number => each.day(DATE).activeSeconds + each.day(TODAY).activeSeconds;
+    const seen = new Set<string>();
+    for (const crash of crashes) {
+      const again = await opened(crash);
+      seen.add(`${seconds(again)} and ${again.corrections.length}`);
+      assert.ok(!(await names(crash)).includes("almanac-2.pending.json"));
+      again.addTick(DATE, at(15));
+      await again.flush();
+      const total = Object.values((await opened(crash)).days).reduce((sum, day) => sum + day.activeSeconds, 0);
+      assert.ok(total === 75 || total === after + 15, `${total} after ${after}`);
+    }
+    const now = `${after} and ${after === 360 ? 1 : 0}`;
+    assert.deepEqual([...seen].sort(), ["60 and 1", now].sort());
+    assert.equal(seconds(store), after);
+  }
+});
+
+test("what a 1.x window added after such a crash stays", async () => {
+  const directory = await tempDir();
+  const store = await opened(directory);
+  store.addTick(DATE, at(60));
+  await store.flush();
+  const { days } = await activity(directory);
+  const pending = { before: days, days: {}, extras: { ...(await extras(directory)), id: "a-new-id-for-it" } };
+  await fs.writeFile(path.join(directory, "almanac-2.pending.json"), JSON.stringify(pending));
+  const old = new OldStore(directory, () => 3650);
+  await old.load();
+  old.addTick(DATE, at(20));
+  await old.flush();
+  old.dispose();
+  assert.equal((await opened(directory)).day(DATE).activeSeconds, 20);
+  assert.equal((await extras(directory)).id, "a-new-id-for-it");
+});
+
+test("a damaged file of its own does not make this computer a stranger to its exports", async () => {
+  const directory = await tempDir();
+  const store = await opened(directory);
+  store.addTick(DATE, at(60));
+  await store.addCorrection(correction);
+  const file = readExport(await store.export(), TODAY);
+  const { id } = await extras(directory);
+  const target = path.join(directory, "almanac-2.json");
+  await fs.writeFile(target, (await fs.readFile(target, "utf8")).slice(0, 90));
+  const again = await opened(directory);
+  await again.import(file, "merge");
+  assert.equal(again.day(DATE).activeSeconds, 60);
+  assert.deepEqual(again.corrections, [correction]);
+  assert.equal((await extras(directory)).id, id);
+});
+
+test("a 0.x file that 1.x went on writing is still known for the same work", async () => {
+  const directory = await tempDir();
+  await fs.copyFile(fixture("activity-0.3.0.json"), path.join(directory, "activity.json"));
+  const old = new OldStore(directory, () => 3650);
+  await old.load();
+  old.addTick(DATE, at(60));
+  await old.flush();
+  old.dispose();
+  const store = await opened(directory);
+  const total = (): number => Object.values(store.days).reduce((sum, day) => sum + day.activeSeconds, 0);
+  const before = total();
+  await store.import(readExport(await fs.readFile(fixture("activity-0.3.0.json"), "utf8"), TODAY), "merge");
+  assert.equal(total(), before);
 });
 
 test("what is stored holds no absolute path, file name or event", async () => {
