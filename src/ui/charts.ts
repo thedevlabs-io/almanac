@@ -66,7 +66,8 @@ export function dayColumns(sizes: Sizes, chart: DayChart): string {
     const corrected = sumOf(corrections.filter((each) => each.date === date).map(({ seconds }) => seconds));
     return { date, tracked, corrected, added: Math.max(0, counted - tracked) };
   });
-  const top = axisTop(Math.max(goalSeconds, ...parts.map(({ tracked, added }) => tracked + added)));
+  // The goal's label stands on its line, so there is room for it under the top.
+  const top = axisTop(Math.max(goalSeconds * 1.15, ...parts.map(({ tracked, added }) => tracked + added)));
   const few = dates.length <= 7;
   const columns = parts
     .map(({ date, tracked, corrected, added }, index) => {

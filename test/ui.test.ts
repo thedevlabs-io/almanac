@@ -196,3 +196,9 @@ test("an import says when it had to work out whose file it is", () => {
   assert.match(text({ days: { [TODAY]: day(TODAY, { seconds: 900, hour: 5 }) } }), /do not match the ones here/);
   assert.doesNotMatch(text({ days: { ...days, [TODAY]: longer }, almanac: { id: "this-computer" } }), /does not say which/);
 });
+
+test("the goal line leaves room for its label under the top of the chart", () => {
+  const { css } = dashboardView({ ...full, days: { [TODAY]: day(TODAY, 30) }, corrections: [], tab: "overview", choice: { kind: "week" } });
+  const [, at] = /bottom:([\d.]+)%/.exec(css) ?? [];
+  assert.ok(Number(at) > 0 && Number(at) < 88, `${at}`);
+});
