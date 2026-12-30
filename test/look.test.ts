@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { MARK } from "../src/ui/icons";
 
 /** Keeps the panels in The Dev Labs design. The colours are written out here on purpose. */
 const css = readFileSync("media/panel.css", "utf8").replace(/\/\*[^]*?\*\//g, "");
@@ -122,6 +123,8 @@ test("the icon is a dark tile with one flat orange", () => {
   assert.match(icon, /<rect width="32" height="32" rx="8" fill="#0e0e10"\/>/);
   assert.doesNotMatch(icon, /gradient|<text/i);
   assert.deepEqual([...new Set(icon.match(/#[0-9a-f]{6}/gi))].sort(), ["#0e0e10", "#f47c20", "#f4f3f1"]);
+  const dial = [...icon.matchAll(/ d="([^"]+)"/g)].map(([, path]) => path);
+  assert.deepEqual([...MARK.matchAll(/ d="([^"]+)"/g)].map(([, path]) => path), dial, "the screens show the same mark");
   const png = readFileSync("media/icon.png");
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [256, 256]);
 });

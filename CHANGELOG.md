@@ -31,8 +31,8 @@ and commands carry over.
 ### Changed
 
 - Every screen follows The Dev Labs design, in light and dark, instead of the
-  editor's theme. High contrast themes keep the editor's own colours. The icon
-  is drawn again to match.
+  editor's theme. High contrast themes keep the editor's own colours. Almanac
+  has an icon of its own, a day dial with the worked hours lit.
 - The CSV has four more columns after the ones of 1.x: `by_hand_hours`, `rate`,
   `amount` and `currency`.
 - An export also holds corrections and imports. 1.x can still read its tracked

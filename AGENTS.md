@@ -41,7 +41,7 @@ scripts/        smoke test, previews, pictures, fixtures
 
 ## The look
 
-The panels follow **The Dev Labs design** and not the editor's theme: its colours, controls, Geist fonts and flask mark. The maintainer decided this in 2.0. `test/look.test.ts` holds the colours, their contrast, and the sizes and weights of text.
+The panels follow **The Dev Labs design** and not the editor's theme: its colours, controls and Geist fonts. The maintainer decided this in 2.0. The icon is Almanac's own, a day dial with the worked hours lit. Do not use the flask: it is the logo of The Dev Labs and of labd, and people mixed them up. `test/look.test.ts` holds the colours, their contrast, and the sizes and weights of text.
 
 - Light or dark comes from the class VS Code puts on the body, never from the operating system.
 - Text is light: 400 by default, 500 for controls and labels, 600 for titles and the large figures. Tell things apart with colour, size and space, never with weight.

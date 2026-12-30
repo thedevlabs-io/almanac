@@ -1,5 +1,5 @@
-/** The Dev Labs mark. */
-export const MARK = `<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="fill" d="M9.4 17.2Q12.6 15.4 16 17.2T22.6 17.2L26.9 24.3A2.5 2.5 0 0 1 24.7 28H7.3A2.5 2.5 0 0 1 5.1 24.3Z"/><g class="glass"><path d="M12.4 4.6V11.9L5.1 24.3A2.5 2.5 0 0 0 7.3 28H24.7A2.5 2.5 0 0 0 26.9 24.3L19.6 11.9V4.6"/><path d="M10.4 4.6H21.6"/></g><g class="prompt"><path d="m11.6 20.4 2.9 2.2-2.9 2.2"/><path d="M16.7 24.9h3.9"/></g><circle class="fill" cx="17.4" cy="13.4" r="1.15"/><circle class="fill" cx="14.9" cy="9.3" r=".85"/></svg>`;
+/** Almanac's own mark, the day dial of media/icon.svg: twelve hours, the worked ones lit. */
+export const MARK = `<svg class="mark" viewBox="4 4 24 24" aria-hidden="true"><path class="worked" d="M16 7.6L16 5M20.2 8.73L21.5 6.47M23.27 11.8L25.53 10.5M24.4 16L27 16M23.27 20.2L25.53 21.5M20.2 23.27L21.5 25.53M16 24.4L16 27M11.8 23.27L10.5 25.53"/><path class="rest" d="M8.73 20.2L6.47 21.5M7.6 16L5 16M8.73 11.8L6.47 10.5M11.8 8.73L10.5 6.47"/><path class="hand" d="M16 11.2V16l3.4 2.2"/></svg>`;
 
 const PATHS = {
   back: "m14 6-6 6 6 6",
